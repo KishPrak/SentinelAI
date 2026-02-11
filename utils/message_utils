@@ -1,0 +1,21 @@
+import re
+from typing import Dict, Any
+
+
+def clean_text(text: str) -> str:
+    if not text:
+        return ""
+    text = text.strip()
+    text = re.sub(r"\s+", " ", text)
+    return text
+
+
+def filter_message(text: str) -> bool:
+    if not text:
+        return False
+    return True
+
+
+def prepare_for_storage(message: Dict[str, Any]) -> Dict[str, Any]:
+    message["text"] = clean_text(message.get("text", ""))
+    return message
