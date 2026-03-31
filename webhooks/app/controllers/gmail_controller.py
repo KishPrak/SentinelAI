@@ -9,7 +9,7 @@ business logic to services.
 """
 
 import logging
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, BackgroundTasks 
 from fastapi.responses import RedirectResponse
 
 from app.services.gmail_service import verify_gmail_token
@@ -65,17 +65,16 @@ def gmail_callback(code: str = None, state: str = None):
 
 
 @router.post("/events")
-async def gmail_events(request: Request):
+async def gmail_events(request: Request, background_tasks: BackgroundTasks): # <-- Inject it here
     """
     Receives Pub/Sub push notifications from Google Cloud.
     Verifies the OIDC Bearer token, then fetches and processes
-    any new messages via the Gmail History API.
-
-    Note: must return 200 quickly — Pub/Sub will retry on failure.
+    any new messages via the Gmail History API in the background.
     """
+
     verify_gmail_token(request)
-
     payload = await request.json()
-    stored = process_gmail_event(payload)
+    
+    background_tasks.add_task(process_gmail_event, payload)
 
-    return {"ok": True, "stored": stored}
+    return {"ok": True, "status": "processing_in_background"}

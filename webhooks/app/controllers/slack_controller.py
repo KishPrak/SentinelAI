@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import httpx
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, BackgroundTasks
 
 from app.services.slack_service import verify_slack_signature
 from app.services.oauth_service import process_slack_oauth
@@ -64,19 +64,22 @@ async def slack_oauth_callback(code: str = None, state: str = None):
 
 
 @router.post("/events")
-async def slack_events(request: Request):
+async def slack_events(request: Request, background_tasks: BackgroundTasks): # <-- Inject it here
     body = await request.body()
     headers = request.headers
     payload = json.loads(body)
 
+    # 1. URL Verification (Slack's initial handshake)
     if payload.get("type") == "url_verification":
         logger.info("URL verification request")
         return {"challenge": payload.get("challenge")}
 
+    # 2. Drop Retries
     if headers.get("X-Slack-Retry-Num"):
         logger.info(f"Dropping Slack retry #{headers['X-Slack-Retry-Num']}")
         return {"ok": True}
 
+    # 3. Verify Signature
     timestamp = headers.get("X-Slack-Request-Timestamp", "")
     signature = headers.get("X-Slack-Signature", "")
 
@@ -84,6 +87,8 @@ async def slack_events(request: Request):
         logger.warning("Invalid signature")
         raise HTTPException(status_code=403, detail="Invalid signature")
 
-    process_slack_message(payload, timestamp)
+    # 4. Hand off to Background Task
+    background_tasks.add_task(process_slack_message, payload, timestamp)
 
+    # 5. Return 200 OK instantly (under 3 seconds!)
     return {"ok": True}

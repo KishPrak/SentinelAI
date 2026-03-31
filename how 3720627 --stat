@@ -1,0 +1,153 @@
+[33m48495dc[m[33m ([m[1;31morigin/dev[m[33m)[m Merge pull request #23 from k24000626/feature/knowledge-graph
+[33ma0ecb70[m[33m ([m[1;31morigin/feature/knowledge-graph[m[33m)[m Merge branch 'dev' into feature/knowledge-graph
+[33m37661b1[m Merge pull request #14 from k24000626/feature/ai-agent
+[33m6725508[m[33m ([m[1;31morigin/feature/ai-agent[m[33m)[m (feat) added auto injection of mcp_service
+[33m32edf73[m (feat) added json repair logic and corresponding dependencies
+[33mdce229a[m (bug)Updated tests to use OpenAI instead of Mistral
+[33m9162ee1[m Merge pull request #20 from k24000626/features/frontend
+[33mb08ca34[m Merge branch 'dev' into feature/ai-agent
+[33mc585dac[m fix(review): address invite ux settings layout and employee profile data flow
+[33m33272cb[m Merge pull request #19 from k24000626/feature/api
+[33mfe9447d[m[33m ([m[1;31morigin/feature/api[m[33m)[m move secrets out of docker-compose into env files
+[33mf7259ef[m fix sidebar for employee profile
+[33m94d19ce[m metrics instrumentation for kg-mcp-server
+[33mb576f0e[m remove usage and connect sidebar link
+[33m724e232[m remove usage and connect links from sidebar and add to settings page
+[33m2763c0f[m feat(integrations): add post-oauth refresh and status messaging
+[33m3720627[m add prometheus metrics + slack event tracking to webhooks service
+[33m24a405f[m hook up prometheus metrics to api service
+[33m6e2113e[m add prometheus config and postgres exporter
+[33mc2c2706[m feat(settings): add role-based access control for settings actions
+[33mdf90fb4[m feat(settings): add role-based access control for settings actions
+[33m61b420d[m feat(team): add invite user flow for company dashboard users
+[33m8543764[m feat(team): add role update and deactivate actions for company users
+[33mfbaa4a4[m feat(settings): surface current user profile and role from backend
+[33m1f7c407[m feat(dashboard): add incidents analytics and recent incident feed
+[33m4d41b41[m feat(dashboard): integrate backend usage metrics and add safe empty state
+[33m965c97a[m feat(team): load company dashboard users from backend
+[33m34cd4ae[m feat(employees): load monitored workforce from slack users endpoint
+[33m8c2b8af[m feat(api): add slack users endpoint for employees workforce
+[33m6a4b112[m feat(settings): load and update company details from backend
+[33me61a399[m feat(integrations): connect account flow to backend integration endpoints
+[33m7b9aa0d[m logout helper
+[33mce51280[m feat(auth): clear access token on system reset
+[33m939d823[m feat(auth): protect app routes with authenticated session guard
+[33md42f4e8[m feat(auth): add protected route guard based on current user session
+[33m043d413[m feat(auth): add current user hook for token-based session checks
+[33mcf1dd62[m feat(auth): connect signup flow to plans and register endpoints
+[33m91f464e[m feat(api): add plans endpoint for signup flow
+[33me4b0901[m feat(api): attach bearer token to authenticated requests
+[33maa9d0ec[m feat(auth): connect login page to backend auth endpoint
+[33m214a52f[m feat(api): add auth endpoints for register login and me
+[33mabb8fc6[m refactor(employees): extract employee profile sections into components
+[33mf61b6b2[m feat(employees): enable navigation to employee detail from table view
+[33m2907781[m feat(employees): add employee profile detail page
+[33m67b972c[m refactor(dashboard): extract status banners and chart panel
+[33mb51e4e3[m refactor(dashboard): extract metric navigation components
+[33me55400e[m refactor(dashboard): extract range and view controls
+[33mbea3cb8[m refactor(dashboard): extract dashboard header and risk score card
+[33m6ac09aa[m feat(employees): add table view and risk progress visualisation
+[33m149dd10[m feat(settings): add integrations management panel
+[33m8148e50[m feat(settings): add security notifications and danger zone sections
+[33mbd0626b[m feat(settings): extract settings sections billing history and payment components
+[33mf7e6389[m refactor(employees): load employees through api layer
+[33m4fa19a3[m feat(api): add employees endpoint with mock implementation
+[33md5b3ccb[m feat(employees): add shared employee domain types
+[33m1280c05[m feat(employees): add analytics tiles top risk panel and aggregate employee stats
+[33mea95653[m file update
+[33m77bc365[m feat(employees): enrich employee cards with sources stats and risk trends
+[33m00c7bda[m feat(employees): add employees filters and risk badge components
+[33me7f9724[m feat(employees): add employees data hook with search and filtering state
+[33me4178ce[m feat(employees): move employee mock data into dedicated state module
+[33mde225e3[m refactor(knowledge-graph): modularize MCP server, remove duplicates, merge ai-agent
+[33m34e778b[m feat(api): add incident score breakdown and risk score to /usage endpoint
+[33m8cbb254[m (test): added test for concurrent requests. (Passed)
+[33m699ecd9[m (fix) converted tools to being asynchronous. This has reslved previous race condition issues. Tests pass.
+[33m9f83490[m (checkpoint) passes test individually, however does not work with multiple requests. Currently has race conditions.
+[33m2e672da[m (feat) moving LLM definition to the state level, adding tool calling loop, and setting a singleton mcp client
+[33m9b7d1f9[m fix(api): update tests for backend-aligned models
+[33mda5772a[m refactor(api): rewrite migration and schema imports for backend-aligned tables
+[33mddb9b67[m refactor(api): update all routers for backend-aligned models
+[33md109d3f[m refactor(api): rewrite services for saas_user_data and company_roles
+[33m20bb0dc[m refactor(api): rewrite auth to use saas_user_data + saas_company_roles
+[33m396c061[m refactor(api): align schemas with backend table structure
+[33m363758a[m refactor(api): align models with backend tables
+[33mbecfc27[m fix(api): update tests for SQLite compat and corrected schemas
+[33m0872eea[m feat(api): add subscription plan CRUD router
+[33m91523c3[m fix(api): add plan_id to auth registration flow
+[33m1176bc6[m fix(api): update Alembic migration to match backend and payments schemas
+[33md1a3a86[m fix(api): set API port to 8000 to match frontend config
+[33m0277e12[m feat(api): add /usage endpoint for frontend dashboard metrics
+[33m7cd48ee[m feat(api): add /integrations router for frontend OAuth flow
+[33m5a240aa[m feat(api): add Payment and StripeEvent models for payments integration
+[33m7e2b6a6[m fix(api): align Subscription model with payments service schema
+[33m4b80432[m fix(api): align Company model with backend schema, add stripe_customer_id
+[33m0ce32dd[m fix(api): align SubscriptionPlan with backend schema and add Stripe fields
+[33m1e1b629[m docs(api): add API README with endpoint documentation
+[33m81bcf58[m test(api): add company soft-delete access control tests
+[33m71a77da[m test(api): add test setup and auth endpoint tests
+[33m9cb83a8[m feat(api): add subscription management router
+[33mc4775b3[m feat(api): add custom error handling middleware and exceptions
+[33m6cfc6db[m feat(api): add Dockerfile and docker-compose for API service
+[33m67761cf[m feat(api): add Alembic migrations setup with initial schema
+[33mf2d6de0[m feat(api): add messages router for HR dashboard data
+[33m63c1227[m feat(api): add Slack integration router
+[33m8df1950[m feat(api): add users router with invite and role management
+[33md78fc5e[m feat(api): add auth router with register, login, and me endpoints
+[33m65d0f31[m feat(api): add company CRUD router with soft delete endpoint
+[33m2608584[m feat(api): add JWT auth dependency with soft-delete access control
+[33m85867c7[m feat(api): add user service with seat limit and role enforcement
+[33md0308ae[m feat(api): add auth service with registration, login, JWT tokens
+[33mb452213[m feat(api): add company service with soft-delete access control
+[33m73ef4d7[m feat(api): add schemas for subscriptions, slack, and messages
+[33m5cac09e[m feat(api): add auth and user Pydantic schemas
+[33m1071e29[m feat(api): add Pydantic schemas for Company CRUD
+[33md8b68e7[m feat(api): add Message and IncidentScore models
+[33mc2d9b01[m feat(api): add GoogleMailbox model
+[33m05d6989[m feat(api): add SlackWorkspace and SlackAccount models
+[33m3d70e77[m feat(api): add AuthUser model for login credentials
+[33m13e32f2[m feat(api): add User model with role and soft delete
+[33mdb1fecc[m feat(api): add Subscription model with company FK
+[33m1a96b14[m feat(api): add SubscriptionPlan model
+[33m2a85399[m feat(api): add SQLAlchemy base and Company model with soft delete
+[33m06a6228[m feat(api): scaffold FastAPI project structure with health check
+[33m6674c85[m style payment page validate schema for payment details
+[33mc4c5567[m (checkpoint) modularized the states, and converted the MCP tools into structuredTool format.
+[33med23a0f[m (checkpoint) integrating AI agent with mcp tools.
+[33mc6be6cb[m Merge branch 'dev' into feature/ai-agent
+[33m7abfade[m (bug)quick bug fixes. port misalignment, and wrong dependency usage
+[33m86131e8[m Merge branch 'dev' into feature/ai-agent
+[33mb153b73[m[33m ([m[1;31morigin/feature/resilience-load-testing[m[33m, [m[1;32mdev[m[33m)[m Merge pull request #18 from k24000626/integration/webhook-filter
+[33m6825d3a[m[33m ([m[1;31morigin/integration/webhook-filter[m[33m)[m Merge: resolve conflict by deleting .mcp-debug-tools/config.json
+[33meef2b8c[m (checkpoint): integrating ai agent with mcp_servers
+[33mdab3a2a[m Merge pull request #6 from k24000626/features/webhook
+[33m7f0b8c7[m Merge branch 'dev' into feature/ai-agent
+[33mb47dd8a[m (refactor) : refactoerd prompts to be in a separate locatiion, for better modularity and testability.
+[33m7274ec9[m restore dashboard.tsx to fetch dashboard data
+[33m473f818[m update employees card/page and sidebar
+[33m2c99c3d[m (security): harden slack signature verification, remove potential sensitive leaks, and add try logic
+[33m13b0566[m (refactor) broke down main server function into modular service functions
+[33m788dc4a[m git commit -m "checkpoint: filter service integration successful"
+[33m1d91dfd[m refactor dashboard hook to rely on API mock switch
+[33ma2c84f2[m refactor(api): move signup into api folder and remove legacy api.ts
+[33m714b15a[m introduce switchable mock api layer and wire usage/integrations to barrel
+[33m3705c6c[m fix: correct signup navigation flow based on selected plan
+[33meafcaf2[m fix: payment required only for paid plan in onboarding flow
+[33mc41e382[m chore: remove unused integrationRules import from dashboard
+[33m228a778[m refactor: convert SidebarLink to NavLink-based router component
+[33m1b9565d[m refactor: improve deterministic seed generation for mock metrics
+[33m7518731[m expose mock state in dashboard data hook
+[33mc907002[m refactor: extract SidebarLink into reusable component
+[33mafdf9d3[m chore: add central route constants
+[33m2e2b00f[m add employees and settings routes as placeholders
+[33m4c5bad0[m refactor: expose status and error in dashboard data hook
+[33m6b3f360[m show dashboard loading and fallback notice
+[33mbbd13a8[m Removed local cache file
+[33m3118d08[m Merge branch 'feature/inference' into integration/webhook-filter
+[33m3c8f37e[m [WIP] Add LangGraph agent baseline with FastAPI endpoint
+[33m74422d4[m Add MCP service for connecting to tool servers
+[33m34bc3bd[m Add README and docstring comments to Python files
+[33m7b448f7[m Add agent state and output schemas with validation
+[33mf5f4b2f[m Added files for future integration with other services
+[33m819b04f[m Add prompt service with versioning and mental health system prompt
+[33md71855a[m Setup ai_service: requirements, Dockerfile, tests

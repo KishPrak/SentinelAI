@@ -20,6 +20,8 @@ from app.services.filter_service import filter_message, FilterResult
 from app.services.slack_user_service import lookup_slack_user
 from app.services import db_service as db
 
+
+
 SEVERITY_MAP = {"none": 0, "early": 1, "middle": 2, "late": 3}
 
 from backend.New_database import new_oop as model
@@ -156,7 +158,10 @@ def process_gmail_event(payload: dict) -> bool:
         body, _ = _extract_best_body(message)
         if not body:
             continue
- 
+        
+        logger.info("================ NEW EMAIL FETCHED ================")
+        logger.info(f"BODY CONTENT: {body}")
+        
         result = filter_message(body)
         if not result or not result.is_risk:
             continue

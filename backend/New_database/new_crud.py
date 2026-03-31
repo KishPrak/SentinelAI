@@ -10,7 +10,8 @@ from sqlalchemy import func
 import uuid
 
 
-engine = create_engine("postgresql+psycopg://postgres:postgres@localhost:5432/sentinelai", echo=True)
+#engine = create_engine("postgresql+psycopg://postgres:postgres@localhost:5432/sentinelai", echo=True)
+engine = create_engine("postgresql+psycopg://postgres:postgres@pgvector:5432/sentinelai", echo=True)
 Session = sessionmaker(bind=engine)
 
 VALID_ROLES = {"admin", "viewer", "biller"}

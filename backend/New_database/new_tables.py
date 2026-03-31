@@ -1,6 +1,10 @@
+import os
+
 import psycopg
 
-DB_URL = "postgresql://postgres:postgres@localhost:5432/sentinelai"
+#DB_URL = "postgresql://postgres:postgres@localhost:5432/sentinelai"
+#DB_URL = "postgresql://postgres:postgres@pgvector:5432/sentinelai"
+DB_URL = os.getenv("DB_URL", "postgresql://postgres:postgres@pgvector:5432/sentinelai")
 
 DDL = """
 CREATE EXTENSION IF NOT EXISTS vector;

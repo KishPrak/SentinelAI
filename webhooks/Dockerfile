@@ -2,27 +2,27 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install dependencies
+# 1. Install dependencies
 COPY webhooks/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy protos
-COPY protos/filter ./protos/filter
+# 2. Copy the backend folder side-by-side with your app
+COPY backend/ ./backend/
 
-# Generate gRPC files
+# 3. Copy only the CONTENTS of the webhooks folder into /app
+# This puts the 'app' folder from your host into /app/app inside the container
+COPY webhooks/ .
+
+# 4. Copy protos and generate
+COPY protos/filter ./protos/filter
 RUN python -m grpc_tools.protoc \
     -I./protos \
     --python_out=. \
     --grpc_python_out=. \
-    ./protos/filter/v1/filter.proto && \
-    touch filter/__init__.py && \
-    touch filter/v1/__init__.py
+    ./protos/filter/v1/filter.proto
 
-# Copy application
-COPY webhooks/ .
+# 5. Crucial: Set PYTHONPATH to /app so 'import app' and 'import backend' work
+ENV PYTHONPATH=/app
 
-# Expose port
-EXPOSE 8000
-
-# Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# 6. Run the module
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
