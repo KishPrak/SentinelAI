@@ -6,13 +6,17 @@ import Payment from "./pages/Payment";
 import Usage from "./pages/Usage";
 import Dashboard from "./pages/Dashboard";
 import ConnectAccounts from "./pages/ConnectAccounts";
-import RequireOnboarding from "./guards/RequireOnboarding";
+//import RequireOnboarding from "./guards/RequireOnboarding";
 import Employees from "./pages/Employees";
 import Settings from "./pages/Settings";
 import EmployeeProfile from "./pages/EmployeeProfile";
-import RequireAuth from "./guards/RequireAuth";
+//import RequireAuth from "./guards/RequireAuth";
+import { useThemeToggle } from "./hooks/useThemeToggle";
 
 export default function App() {
+
+  useThemeToggle();
+
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/plan" replace />} />
@@ -24,66 +28,66 @@ export default function App() {
       <Route
         path="/connect-accounts"
         element={
-          <RequireAuth>
-            <RequireOnboarding>
+          //<RequireAuth>
+          //  <RequireOnboarding>
               <ConnectAccounts />
-            </RequireOnboarding>
-          </RequireAuth>
+          //  </RequireOnboarding>
+          //</RequireAuth>
         }
       />
 
       <Route
         path="/dashboard"
         element={
-          <RequireAuth>
-            <RequireOnboarding>
+          //<RequireAuth>
+            //<RequireOnboarding>
               <Dashboard />
-            </RequireOnboarding>
-          </RequireAuth>
+            //</Routes></RequireOnboarding>
+          //</RequireAuth>
         }
       />
 
       <Route
         path="/employees"
         element={
-          <RequireAuth>
-            <RequireOnboarding>
+          //<RequireAuth>
+            //<RequireOnboarding>
               <Employees />
-            </RequireOnboarding>
-          </RequireAuth>
+            //</Routes></RequireOnboarding>
+          //</RequireAuth>
         }
       />
 
       <Route
         path="/employees/:employeeId"
         element={
-          <RequireAuth>
-            <RequireOnboarding>
+          //<RequireAuth>
+            //<RequireOnboarding>
               <EmployeeProfile />
-            </RequireOnboarding>
-          </RequireAuth>
+            //</Routes></RequireOnboarding>
+          //</RequireAuth>
         }
       />
       
       <Route
         path="/settings"
         element={
-          <RequireAuth>
-            <RequireOnboarding>
+          //<RequireAuth>
+            //<RequireOnboarding>
               <Settings />
-            </RequireOnboarding>
-          </RequireAuth>
+            //</Routes></RequireOnboarding>
+          //</RequireAuth>
       }
     />
 
       <Route
         path="/usage"
         element={
-          <RequireAuth>
-            <RequireOnboarding>
+          //<RequireAuth>
+            //<RequireOnboarding>
               <Usage />
-            </RequireOnboarding>
-          </RequireAuth>
+            //</Routes></RequireOnboarding>
+          //</RequireAuth>
         }
       />
 

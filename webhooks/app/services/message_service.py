@@ -20,19 +20,18 @@ from app.services.filter_service import filter_message, FilterResult
 from app.services.slack_user_service import lookup_slack_user
 from app.services import db_service as db
 
-
-
 SEVERITY_MAP = {"none": 0, "early": 1, "middle": 2, "late": 3}
 
-from backend.New_database import new_oop as model
-from backend.New_database.new_crud import Session
+
+from database.new_database import new_oop as model
+from database.new_database.utils.utility_functions import Session
 from sqlalchemy import select
  
 logger = logging.getLogger(__name__)
  
 GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/pubsub",
+    #"https://www.googleapis.com/auth/pubsub",
 ]
  
  
