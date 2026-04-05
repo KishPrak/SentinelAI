@@ -28,4 +28,4 @@ COPY utils/ ./utils/
 
 EXPOSE 8001
 
-CMD ["uvicorn", "agent:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["python", "-m", "uvicorn", "agent:app", "--host", "0.0.0.0", "--port", "8001"]
