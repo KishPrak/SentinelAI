@@ -7,7 +7,7 @@ COPY webhooks/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 2. Copy the backend folder side-by-side with your app
-COPY backend/ ./backend/
+COPY database/ ./database/
 
 # 3. Copy only the CONTENTS of the webhooks folder into /app
 # This puts the 'app' folder from your host into /app/app inside the container
