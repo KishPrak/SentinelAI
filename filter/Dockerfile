@@ -4,7 +4,8 @@ WORKDIR /app
 
 # Install dependencies
 COPY filter/requirements-prod.txt .
-RUN pip install --no-cache-dir --retries 10 --timeout 300 -r requirements-prod.txt
+#RUN pip install --no-cache-dir --retries 10 --timeout 300 -r requirements-prod.txt
+RUN pip install --no-cache-dir --retries 2 -r requirements-prod.txt
 
 # Copy proto files and compile them
 COPY protos/ ./protos/
@@ -25,6 +26,10 @@ COPY filter/inference_services/ ./inference_services/
 COPY filter/config.py .
 COPY filter/.env .
 COPY filter/main.py .
+
+# CORRECTED PATHS: Pull from the filter directory!
+COPY filter/services/ ./services/
+COPY filter/models/ ./models
 
 # Expose gRPC port
 EXPOSE 50051

@@ -8,3 +8,6 @@ python-dotenv
 onnxruntime
 huggingface_hub
 tqdm
+torch
+transformers
+peft

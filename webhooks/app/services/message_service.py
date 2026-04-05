@@ -9,7 +9,9 @@ import base64
 import logging
 import re
 from typing import Optional, Tuple
+import requests
 from datetime import datetime, timezone
+import os
  
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleRequest
@@ -34,14 +36,26 @@ GMAIL_SCOPES = [
     #"https://www.googleapis.com/auth/pubsub",
 ]
  
- 
+AI_SERVICE_URL = os.getenv("AI_SERVICE_URL", "http://ai_service:8001/analyze")
+
+# ── Send to AI Service ─────────────────────────────────────────────────────────
+def _dispatch_to_ai(payload: dict):
+    """Helper function to send data to the AI service."""
+    try:
+        logger.info(f"Dispatching incident to AI Service: {AI_SERVICE_URL}")
+        response = requests.post(AI_SERVICE_URL, json=payload, timeout=60)
+        response.raise_for_status()
+        logger.info("AI Service successfully processed the incident.")
+    except Exception as e:
+        logger.error(f"Failed to dispatch to AI Service: {e}")
+
 # ── Slack ─────────────────────────────────────────────────────────
  
 def process_slack_message(payload: dict, timestamp: str) -> bool:
     """
     Process a Slack event_callback message event.
-    Filters and stores the message if it crosses the risk threshold.
-    Returns True if stored, False otherwise.
+    Filters and dispatches the message to the AI service if it crosses the risk threshold.
+    Returns True if dispatched, False otherwise.
     """
     event = payload.get("event", {})
  
@@ -96,22 +110,20 @@ def process_slack_message(payload: dict, timestamp: str) -> bool:
     except (ValueError, TypeError):
         sent_at = datetime.now(tz=timezone.utc)
  
-    incident = db.create_message_incident(
-        company_id,
-        user_id,
-        source="slack",
-        sent_at=sent_at,
-        content_raw={"text": text},
-        conversation_id=channel_id,
-    )
-
-    db.create_incident_scores(
-        incident.message_id,
-        predicted_category=result.category,
-        predicted_severity=SEVERITY_MAP.get(result.severity),
-    )
-
-    logger.info(f"Slack incident stored id={incident.message_id} team={team_id} user={slack_uid}")
+    # Dispatch to AI Service instead of saving to DB directly
+    ai_payload = {
+        "message": text,
+        "filter_category": result.category,
+        "filter_severity": result.severity,
+        "company_id": company_id,
+        "user_id": str(user_id),
+        "source": "slack",
+        "sent_at": sent_at.isoformat(),
+        "conversation_id": channel_id,
+        "content_raw": {"text": text}
+    }
+    
+    _dispatch_to_ai(ai_payload)
     return True
  
  
@@ -121,8 +133,8 @@ def process_gmail_event(payload: dict) -> bool:
     """
     Process an incoming Gmail Pub/Sub notification.
     Decodes the notification, fetches new messages via the History API,
-    filters each one, and stores any that pass.
-    Returns True if at least one message was stored.
+    filters each one, and dispatches any that pass to the AI Service.
+    Returns True if at least one message was dispatched.
     """
     try:
         msg_data = payload["message"]["data"]
@@ -176,31 +188,26 @@ def process_gmail_event(payload: dict) -> bool:
         except (ValueError, TypeError):
             sent_at = datetime.now(tz=timezone.utc)
  
-        incident = db.create_message_incident(
-            account.company_id,
-            account.user_id,
-            source="gmail",
-            sent_at=sent_at,
-            content_raw={
+        # Dispatch to AI Service instead of saving to DB directly
+        ai_payload = {
+            "message": body,
+            "filter_category": result.category,
+            "filter_severity": result.severity,
+            "company_id": account.company_id,
+            "user_id": str(account.user_id),
+            "source": "gmail",
+            "sent_at": sent_at.isoformat(),
+            "conversation_id": "gmail",
+            "content_raw": {
                 "text":    body,
                 "subject": headers.get("Subject", ""),
                 "from":    headers.get("From", ""),
                 "to":      headers.get("To", ""),
-            },
-            conversation_id="gmail",
-        )
-
-        db.create_incident_scores(
-            incident.message_id,
-            predicted_category=result.category,
-            predicted_severity=SEVERITY_MAP.get(result.severity),
-        )
-
+            }
+        }
+        
+        _dispatch_to_ai(ai_payload)
         stored += 1
-        logger.info(
-            f"Gmail incident stored id={incident.message_id} {user_email} "
-            f"subject={headers.get('Subject', '')!r}"
-        )
  
     return stored > 0
  

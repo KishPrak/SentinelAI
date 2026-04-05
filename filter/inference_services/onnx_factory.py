@@ -1,22 +1,17 @@
 """
-ONNX model factory for inference.
+PyTorch model factory for inference.
 
-Separated from model_factory.py to avoid importing torch dependencies.
+Replaces the ONNX factory to load the unquantized .pt weights directly.
 """
 
 import os
 import sys
 from pathlib import Path
 
+import torch
 from dotenv import load_dotenv
 from huggingface_hub import hf_hub_download
 from tokenizers import Tokenizer
-from tqdm import tqdm
-
-try:
-    import onnxruntime as ort
-except ImportError:
-    ort = None
 
 # Ensure internal imports work regardless of execution context
 sys.path.append(str(Path(__file__).parent.parent))
@@ -25,94 +20,76 @@ load_dotenv()
 
 import config
 
+# Import your PyTorch architecture
+# Adjust this import path if your class is named differently in dual_head_classifier.py
+from filter.models.dual_head_classifier import DualHeadClassifier
 
-def load_onnx_model_and_tokenizer(repo_id: str = None, use_gpu: bool = False):
+
+def load_model_and_tokenizer(repo_id: str = None, use_gpu: bool = False):
     """
-    Download and load ONNX model and tokenizer from HF Space for inference.
+    Download and load PyTorch model and tokenizer from HF Space for inference.
     
     Args:
         repo_id: HuggingFace model repo ID (uses HF_MODEL env var if None)
-        use_gpu: Whether to use GPU for inference (requires onnxruntime-gpu)
+        use_gpu: Whether to use GPU for inference
     
     Returns:
-        Tuple of (ONNX InferenceSession, tokenizer dict)
+        Tuple of (PyTorch Model, tokenizer dict)
     """
-    print("[INIT] Starting load_onnx_model_and_tokenizer...")
-    
-    if ort is None:
-        raise ImportError("onnxruntime not installed. Run: pip install onnxruntime")
-    
-    print("[INIT] onnxruntime detected")
+    print("[INIT] Starting load_model_and_tokenizer (PyTorch)...")
     
     if repo_id is None:
-        repo_id = os.environ.get("HF_MODEL")
-        if not repo_id:
-            raise ValueError("repo_id not provided and HF_MODEL env var not set")
+        repo_id = os.environ.get("HF_MODEL", "OguzhanKOG/sentinelai-bert-filter")
         print(f"[INIT] Using HF_MODEL from env: {repo_id}")
     else:
         print(f"[INIT] Using provided repo_id: {repo_id}")
     
-    print(f"[DOWNLOAD] Downloading ONNX model from {repo_id}...")
-    print("[DOWNLOAD] This may take a few minutes for large models (200-400MB)...")
-    local_dir = config.MODELS_DIR / "onnx_cache"
-    print(f"[DOWNLOAD] Cache directory: {local_dir}")
+    print(f"[DOWNLOAD] Downloading PyTorch model from {repo_id}...")
+    local_dir = config.MODELS_DIR / "pt_cache"
     local_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[DOWNLOAD] Cache directory ready")
     
-    print(f"[DOWNLOAD] Fetching sentinelai_model.onnx...")
-    onnx_path = hf_hub_download(
+    # 1. Download the PyTorch weights
+    print(f"[DOWNLOAD] Fetching dual_head_classifier.pt...")
+    model_path = hf_hub_download(
         repo_id=repo_id,
-        filename="sentinelai_model.onnx",
+        filename="dual_head_classifier.pt",
         repo_type="model",
         local_dir=str(local_dir),
     )
-    print(f"[DOWNLOAD] ✓ ONNX model downloaded to: {onnx_path}")
+    print(f"[DOWNLOAD] ✓ PyTorch model downloaded to: {model_path}")
     
-    # Download .data file if exists
-    try:
-        print("[DOWNLOAD] Checking for additional model data files...")
-        hf_hub_download(
-            repo_id=repo_id,
-            filename="sentinelai_model.onnx.data",
-            repo_type="model",
-            local_dir=str(local_dir),
-        )
-        print(f"[DOWNLOAD] ✓ Model data file downloaded")
-    except Exception as e:
-        print(f"[DOWNLOAD] No .data file found (this is normal for some models)")
-    
-    # Download tokenizer files
+    # 2. Download tokenizer files
     print(f"[DOWNLOAD] Fetching tokenizer from {repo_id}...")
-    
     tokenizer_path = hf_hub_download(
         repo_id=repo_id,
         filename="tokenizer/tokenizer.json",
         repo_type="model",
         local_dir=str(local_dir),
     )
-    print(f"[DOWNLOAD] ✓ Tokenizer downloaded to: {tokenizer_path}")
     
     print(f"[LOAD] Loading tokenizer from file...")
     tokenizer = Tokenizer.from_file(tokenizer_path)
     print(f"[LOAD] ✓ Tokenizer loaded successfully")
     
-    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if use_gpu else ["CPUExecutionProvider"]
-    print(f"[LOAD] Creating ONNX runtime session...")
-    print(f"[LOAD] Using providers: {providers}")
-    print(f"[LOAD] Model path: {onnx_path}")
+    # 3. Initialize PyTorch Model
+    print(f"[LOAD] Initializing PyTorch model architecture...")
+    device = torch.device("cuda" if use_gpu and torch.cuda.is_available() else "cpu")
+    print(f"[LOAD] Using device: {device}")
     
-    session = ort.InferenceSession(onnx_path, providers=providers)
+    # Initialize the architecture (you may need to pass your config values here
+    # depending on how your DualHeadClassifier.__init__ is set up)
+    model = DualHeadClassifier() 
     
-    print(f"[LOAD] ✓ ONNX InferenceSession created successfully")
+    print(f"[LOAD] Loading weights into model...")
+    # Load the state dictionary safely to the correct device
+    state_dict = torch.load(model_path, map_location=device)
+    model.load_state_dict(state_dict)
+    
+    # CRITICAL: Set to evaluation mode so dropout layers behave correctly
+    model.eval()
+    model.to(device)
+    
+    print(f"[LOAD] ✓ PyTorch Model created successfully")
     print(f"[LOAD] ✓ Model and tokenizer ready for inference")
-    return session, tokenizer
-
-
-# Backwards compatibility alias
-def load_model_for_inference(repo_id: str = None, use_gpu: bool = False):
-    """
-    Backwards compatibility wrapper for load_onnx_model_and_tokenizer.
-    Returns only the session (old behavior).
-    """
-    session, _ = load_onnx_model_and_tokenizer(repo_id, use_gpu)
-    return session
+    
+    return model, tokenizer

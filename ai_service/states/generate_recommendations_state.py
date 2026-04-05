@@ -60,6 +60,10 @@ Respond with JSON:
         HumanMessage(content=human_prompt)
     ]
     
+    logger.info("[NODE: generate_recommendations] ── PROMPT SENT TO LLM ──────────────────")
+    logger.info(f"[NODE: generate_recommendations] SYSTEM PROMPT:\n{system_prompt}")
+    logger.info(f"[NODE: generate_recommendations] HUMAN PROMPT:\n{human_prompt}")
+    logger.info("[NODE: generate_recommendations] ────────────────────────────────────────")
     logger.info("[NODE: generate_recommendations] Calling LLM with bound MCP tools")
     
     # Tool-calling loop: iterate until final text response
@@ -125,7 +129,9 @@ Respond with JSON:
                 content_text = str(content_text[0])
 
         if content_text and isinstance(content_text, str) and content_text.strip():
-            logger.info(f"[NODE: generate_recommendations] Final response (first 100 chars): {content_text[:100]}")
+            logger.info("[NODE: generate_recommendations] ── FULL LLM RESPONSE ───────────────────")
+            logger.info(f"[NODE: generate_recommendations] RAW RESPONSE:\n{content_text}")
+            logger.info("[NODE: generate_recommendations] ────────────────────────────────────────")
 
             try:
                 result = safe_json_loads(content_text)
@@ -142,6 +148,11 @@ Respond with JSON:
         # Store in state
         state["hr_report"]["recommendations"] = result["recommendations"]
         state["hr_report"]["response"] = result["response"]
+
+        logger.info("[NODE: generate_recommendations] ── STORED RESULT ────────────────────────")
+        logger.info(f"[NODE: generate_recommendations] RECOMMENDATIONS: {result['recommendations']}")
+        logger.info(f"[NODE: generate_recommendations] RESPONSE:\n{result['response']}")
+        logger.info("[NODE: generate_recommendations] ────────────────────────────────────────")
 
         logger.info("[NODE: generate_recommendations] → Transition to END")
         return state

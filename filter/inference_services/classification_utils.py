@@ -81,9 +81,9 @@ def prepare_chunk_inputs(
     input_ids += [pad_token_id] * padding_length
     attention_mask += [0] * padding_length
     
-    # Convert to numpy arrays
-    input_ids_array = np.array([input_ids], dtype=np.int64)
-    attention_mask_array = np.array([attention_mask], dtype=np.int64)
+    # Convert to 1D numpy arrays — server.py adds the batch dimension via np.array([...])
+    input_ids_array = np.array(input_ids, dtype=np.int64)
+    attention_mask_array = np.array(attention_mask, dtype=np.int64)
     
     return input_ids_array, attention_mask_array
 

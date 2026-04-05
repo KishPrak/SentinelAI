@@ -1,12 +1,21 @@
 """Request schemas for API endpoints."""
 
-from typing import List
 from pydantic import BaseModel, Field
-
+from typing import Union, Optional, Dict, Any, List
+from datetime import datetime
+import uuid
 
 class AnalyzeRequest(BaseModel):
-    """Request model for single message analysis."""
     message: str
+    filter_category: str
+    filter_severity: str
+    company_id: int
+    user_id: Union[int, uuid.UUID, str]
+    source: str
+    sent_at: datetime
+    conversation_id: str
+    content_raw: Optional[Dict[str, Any]] = None
+
 
 
 class BatchAnalyzeRequest(BaseModel):
