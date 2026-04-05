@@ -10,8 +10,11 @@ services:
       - "8002:8001"
     depends_on:
       - kg-mcp-server
+    env_file:
+      - ./ai_service/.env
     networks:
       - sentinelai
+
 
   filter:
     build:
