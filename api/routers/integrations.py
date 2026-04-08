@@ -36,14 +36,32 @@ async def start_integration(
     provider: str,
     user: CurrentUser = Depends(require_role("biller", "admin")),
 ):
-    oauth_urls = {
-        "slack": "https://slack.com/oauth/v2/authorize",
-        "gmail": "https://accounts.google.com/o/oauth2/v2/auth",
-        #"outlook": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", Decided not to move on with outlook
+    login_paths = {
+        "slack": f"/slack/oauth/login?company_id={user.company_id}",
+        "gmail": f"/gmail/oauth/login?company_id={user.company_id}",
     }
-    if provider not in oauth_urls:
+    if provider not in login_paths:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unknown provider: {provider}")
-    return {"url": oauth_urls[provider]}
+    return {"url": login_paths[provider]}
+
+
+@router.post("/gmail/personal/start")
+async def start_personal_gmail(user: CurrentUser = Depends(get_current_user)):
+    """
+    Any authenticated user (including viewers) can connect their own Gmail mailbox.
+    Uses the same OAuth flow but does not require admin/biller role.
+    """
+    return {"url": f"/gmail/oauth/login?company_id={user.company_id}"}
+
+
+@router.post("/gmail/member/start")
+async def start_member_gmail(user: CurrentUser = Depends(get_current_user)):
+    """
+    Team member self-registration flow. Any authenticated user can connect their
+    Gmail mailbox. The OAuth callback redirects back to /register-gmail instead
+    of /connect-accounts so the experience is scoped to this simpler page.
+    """
+    return {"url": f"/gmail/oauth/login?company_id={user.company_id}&return_page=register-gmail"}
 
 
 @router.delete("/{provider}", status_code=status.HTTP_200_OK)

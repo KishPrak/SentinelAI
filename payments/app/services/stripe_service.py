@@ -103,10 +103,10 @@ class StripeService:
             mode="subscription",
             line_items=[{"price": price_id, "quantity": 1}],
             success_url=(
-                f"{settings.FRONTEND_URL}/payments/success"
+                f"{settings.FRONTEND_URL}/connect-accounts"
                 f"?session_id={{CHECKOUT_SESSION_ID}}"
             ),
-            cancel_url=f"{settings.FRONTEND_URL}/payments/cancel",
+            cancel_url=f"{settings.FRONTEND_URL}/plan",
             metadata={
                 "company_id": str(company_id),
                 "plan_id": str(plan_id),
@@ -128,7 +128,7 @@ class StripeService:
     async def get_subscription(
         db: AsyncSession,
         company_id: int,
-    ) -> Optional[Subscription]:
+    ) -> Optional[StripeSubscription]:
         """Get the active subscription for a company."""
         result = await db.execute(
             select(StripeSubscription)
@@ -140,7 +140,7 @@ class StripeService:
                     StripeSubscriptionStatus.PAST_DUE.value,
                 ])
             )
-            .order_by(Subscription.created_at.desc())
+            .order_by(StripeSubscription.created_at.desc())
         )
         return result.scalar_one_or_none()
 
@@ -149,7 +149,7 @@ class StripeService:
         db: AsyncSession,
         company_id: int,
         cancel_at_period_end: bool = True,
-    ) -> Subscription:
+    ) -> StripeSubscription:
         """Cancel a subscription (immediately or at period end)."""
         sub = await StripeService.get_subscription(db, company_id)
         if not sub:
@@ -210,13 +210,36 @@ class StripeService:
         company_id: int,
         limit: int = 20,
     ) -> list[dict]:
-        """Return the last N Stripe invoices for a company."""
+        """Return the last N Stripe invoices for a company.
+
+        Free-plan companies have no Stripe customer and therefore no invoices —
+        we detect this via a join to stripe_subscriptions + subscription_plans and
+        return [] silently rather than raising an error.
+        """
         result = await db.execute(
-            select(Company).where(Company.company_id == company_id)
+            select(Company, SubscriptionPlan)
+            .outerjoin(
+                StripeSubscription,
+                (StripeSubscription.company_id == Company.company_id)
+                & (StripeSubscription.status == "active"),
+            )
+            .outerjoin(
+                SubscriptionPlan,
+                SubscriptionPlan.plan_id == StripeSubscription.plan_id,
+            )
+            .where(Company.company_id == company_id)
+            .limit(1)
         )
-        company = result.scalar_one_or_none()
-        if not company or not company.stripe_customer_id:
-            raise ValueError("Company has no Stripe customer — no invoices yet")
+        row = result.first()
+        if not row:
+            raise ValueError("Company not found")
+
+        company, plan = row
+
+        if not company.stripe_customer_id:
+            # Free plan (price_pennies == 0) or no active subscription yet —
+            # no Stripe customer is expected, so invoices are simply empty.
+            return []
 
         invoices = stripe.Invoice.list(
             customer=company.stripe_customer_id,
@@ -524,7 +547,7 @@ async def _handle_subscription_updated(db: AsyncSession, stripe_sub: dict) -> No
     if not sub:
         return
 
-    valid_statuses = {s.value for s in SubscriptionStatus}
+    valid_statuses = {s.value for s in StripeSubscriptionStatus}
     new_status = stripe_sub.get("status")
     if new_status in valid_statuses:
         sub.status = new_status

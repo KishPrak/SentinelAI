@@ -5,10 +5,8 @@ Handles Slack and Gmail webhook events.
 Responsibilities:
   1. Decode the incoming event.
   2. Resolve or register the canonical user (create viewer seat if new).
-  3. Fire-and-forget the message to the filter service — no waiting for response.
-
-Incident creation, scoring, and history cursor management are handled
-downstream by the filter service pipeline.
+  3. Fire-and-forget dispatch to filter service via gRPC.
+     The filter service callback handles AI dispatch if a risk is detected.
 """
 
 import json
@@ -39,8 +37,9 @@ GMAIL_SCOPES = [
 def process_slack_message(payload: dict, timestamp: str) -> bool:
     """
     Process a Slack event_callback message event.
-    Registers the user if new, then dispatches to filter (fire-and-forget).
-    Returns True if dispatched, False if dropped.
+    Resolves the user, then fires-and-forgets to the filter service.
+    The filter callback dispatches to AI if a risk is detected.
+    Returns True if dispatched to filter, False otherwise.
     """
     event = payload.get("event", {})
 
@@ -65,13 +64,12 @@ def process_slack_message(payload: dict, timestamp: str) -> bool:
 
     company_id: int = workspace.company_id
 
-    first_name, last_name, email = lookup_slack_user(
-        workspace.access_token, slack_uid
-    )
+    first_name, last_name, email = lookup_slack_user(workspace.access_token, slack_uid)
     display_name = (
         f"{first_name} {last_name}".strip()
         if first_name != "unknown" else f"Slack user {slack_uid}"
     )
+    logger.info(f"Slack user lookup: {slack_uid} -> {display_name} email={email}")
 
     existing_account = db.get_slack_account(team_id, slack_uid)
     if existing_account:
@@ -83,7 +81,7 @@ def process_slack_message(payload: dict, timestamp: str) -> bool:
         user    = db.create_viewer_seat(company_id, display_name=display_name)
         user_id = user.user_id
         db.create_slack_account(company_id, team_id, slack_uid, user_id, email=email)
-        logger.info(f"New viewer seat created for {slack_uid} team={team_id}")
+        logger.info(f"New viewer seat + slack_account created for {slack_uid} team={team_id} email={email}")
 
     try:
         sent_at = datetime.fromtimestamp(float(message_ts), tz=timezone.utc).isoformat()
@@ -92,19 +90,18 @@ def process_slack_message(payload: dict, timestamp: str) -> bool:
 
     dispatch_to_filter(
         meta={
-            "user_id":       str(user_id),
-            "company_id":    company_id,
-            "source":        "slack",
-            "team_id":       team_id,
-            "slack_user_id": slack_uid,
-            "email":         email,
+            "user_id":         str(user_id),
+            "company_id":      company_id,
+            "source":          "slack",
+            "sent_at":         sent_at,
             "conversation_id": channel_id,
-            "sent_at":       sent_at,
+            "team_id":         team_id,
+            "slack_user_id":   slack_uid,
+            "email":           email,
+            "content_raw":     {"text": text},
         },
         text=text,
     )
-
-    logger.info(f"Slack message dispatched to filter: team={team_id} user={slack_uid}")
     return True
 
 
@@ -113,9 +110,9 @@ def process_slack_message(payload: dict, timestamp: str) -> bool:
 def process_gmail_event(payload: dict) -> bool:
     """
     Process an incoming Gmail Pub/Sub notification.
-    Fetches new messages via the History API, then dispatches each
-    to the filter service (fire-and-forget).
-    Returns True if at least one message was dispatched, False otherwise.
+    Fetches new messages via the History API and fire-and-forgets each
+    to the filter service. The filter callback dispatches to AI if a risk
+    is detected. Returns True if at least one message was dispatched to filter.
     """
     try:
         msg_data = payload["message"]["data"]
@@ -154,6 +151,7 @@ def process_gmail_event(payload: dict) -> bool:
             h["name"]: h["value"]
             for h in message.get("payload", {}).get("headers", [])
         }
+
         raw_ts = message.get("internalDate", "")
         try:
             sent_at = datetime.fromtimestamp(int(raw_ts) / 1000, tz=timezone.utc).isoformat()
@@ -162,15 +160,18 @@ def process_gmail_event(payload: dict) -> bool:
 
         dispatch_to_filter(
             meta={
-                "user_id":     str(account.user_id),
-                "company_id":  account.company_id,
-                "source":      "gmail",
-                "email":       user_email,
-                "subject":     headers.get("Subject", ""),
-                "from":        headers.get("From", ""),
-                "to":          headers.get("To", ""),
+                "user_id":         str(account.user_id),
+                "company_id":      account.company_id,
+                "source":          "gmail",
+                "sent_at":         sent_at,
                 "conversation_id": "gmail",
-                "sent_at":     sent_at,
+                "email":           user_email,
+                "content_raw": {
+                    "text":    body,
+                    "subject": headers.get("Subject", ""),
+                    "from":    headers.get("From", ""),
+                    "to":      headers.get("To", ""),
+                },
             },
             text=body,
         )
@@ -223,6 +224,10 @@ def _fetch_new_messages(account, user_email: str) -> Tuple[list, str]:
 
 
 def _extract_best_body(message: dict) -> Tuple[str, str]:
+    """
+    Walk the message payload tree to find the best text body.
+    Prefers text/plain; falls back to stripped text/html.
+    """
     payload = message.get("payload") or {}
 
     mime = payload.get("mimeType", "")

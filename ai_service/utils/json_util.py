@@ -5,21 +5,25 @@ from json_repair import repair_json
 
 logger = logging.getLogger(__name__)
 
-def safe_json_loads(text: str) -> dict:
+def safe_json_loads(text) -> dict:
     """
-    Two-layer repair: 
+    Two-layer repair:
     1. Regex extracts the first JSON block.
     2. json-repair fixes syntax errors (quotes, commas, etc).
+    Handles None, list, and non-string inputs gracefully.
     """
+    if not isinstance(text, str):
+        text = "" if text is None else str(text)
     try:
         # Layer 1: Regex Extraction
         # Finds everything between the first '{' and the last '}'
         match = re.search(r'\{.*\}', text, re.DOTALL)
         if not match:
-            logger.error("No JSON braces found in LLM response.")
-            return {"is_risk": False, "reasoning": "Failed to find JSON structure."}
-        
-        json_content = match.group(0)
+            # Model sometimes omits outer braces — wrap and retry
+            logger.warning("No JSON braces found; attempting to wrap as object.")
+            json_content = "{" + text.strip().rstrip(",") + "}"
+        else:
+            json_content = match.group(0)
 
         # Layer 2: json-repair + Parsing
         # repair_json returns a valid JSON string

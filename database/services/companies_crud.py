@@ -7,9 +7,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func
+import os
 import uuid
 
-engine = create_engine("postgresql+psycopg://postgres:postgres@pgvector:5432/sentinelai", echo=True)
+engine = create_engine(os.environ["DATABASE_URL_SYNC"], echo=True)
 Session = sessionmaker(bind=engine)
 
 VALID_ROLES = {"admin", "viewer", "biller"}
@@ -48,8 +49,9 @@ def create_company(name: str,*,session: optional[SASession] = None) -> model.Com
 
         company = model.Company(name=name)
         session.add(company)
-        session.flush() 
-        session.commit()
+        session.flush()
+        if own_session:
+            session.commit()
         session.refresh(company)
         return company
 

@@ -32,6 +32,7 @@ from states.redactor_state import redactor
 from states.assess_risk_state import assess_risk
 from states.grade_message_state import grade_message
 from states.generate_recommendations_state import generate_recommendations
+from states.store_incident_state import store_incident
 
 
 def should_continue(state: AgentState) -> Literal["grade", "end"]:
@@ -48,6 +49,7 @@ workflow.add_node("redactor", redactor)
 workflow.add_node("assess_risk", assess_risk)
 workflow.add_node("grade_message", grade_message)
 workflow.add_node("generate_recommendations", generate_recommendations)
+workflow.add_node("store_incident", store_incident)
 
 workflow.set_entry_point("redactor")
 workflow.add_edge("redactor", "assess_risk")
@@ -60,7 +62,8 @@ workflow.add_conditional_edges(
     }
 )
 workflow.add_edge("grade_message", "generate_recommendations")
-workflow.add_edge("generate_recommendations", END)
+workflow.add_edge("generate_recommendations", "store_incident")
+workflow.add_edge("store_incident", END)
 
 agent = workflow.compile()
 
@@ -83,15 +86,25 @@ async def analyze_message(request: AnalyzeRequest, mcp_client: Client = Depends(
         raise HTTPException(status_code=500, detail="OPENAI_API_KEY not configured")
 
     try:
-        return await _analyze_single(request.message, mcp_client)
+        return await _analyze_single(request, mcp_client)
     except Exception as e:
         logger.error(f"[API] Analysis failed: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
 
 
-async def _analyze_single(message: str, mcp_client: Client) -> AgentOutput:
+async def _analyze_single(request: AnalyzeRequest, mcp_client: Client) -> AgentOutput:
     """Run the agent workflow on a single message. Reused by both endpoints."""
-    initial_state: AgentState = {"raw_message": message}
+    initial_state: AgentState = {
+        "raw_message": request.message,
+        "user_id": request.user_id,
+        "company_id": request.company_id,
+        "source": request.source,
+        "sent_at": request.sent_at,
+        "conversation_id": request.conversation_id,
+        "content_raw": request.content_raw,
+        "filter_category": request.filter_category,
+        "filter_severity": request.filter_severity,
+    }
     result = await agent.ainvoke(
         initial_state,
         config={"configurable": {"mcp_client": mcp_client}},
@@ -120,7 +133,7 @@ _BATCH_SEMAPHORE = asyncio.Semaphore(5)
 async def _analyze_single_throttled(message: str, mcp_client: Client) -> AgentOutput:
     """Throttled wrapper around _analyze_single to limit concurrency."""
     async with _BATCH_SEMAPHORE:
-        return await _analyze_single(message, mcp_client)
+        return await _analyze_single(AnalyzeRequest(message=message), mcp_client)
 
 
 @app.post("/analyze/batch", response_model=BatchAgentOutput)

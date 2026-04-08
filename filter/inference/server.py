@@ -13,12 +13,20 @@ and consistent classification logic.
 # WARNING: Only ignore import errors if you have verified that the imports
 #          work correctly in all execution contexts.
 
+import logging
 import os
 import json
 import sys
+import urllib.request
 from concurrent import futures
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 # Add parent and generated proto files to path BEFORE other imports
 filter_dir = Path(__file__).parent.parent
@@ -46,14 +54,62 @@ from services.classification_utils import (
 
 load_dotenv()
 
+AI_SERVICE_URL = os.getenv("AI_SERVICE_URL", "http://ai_service:8001/analyze")
+_AI_DISPATCH_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai-dispatch")
+
+_GRPC_SECRET = os.getenv("GRPC_SECRET", "")
+
+
+class _SecretInterceptor(grpc.ServerInterceptor):
+    """Reject requests that don't carry the correct x-grpc-secret metadata header.
+    If GRPC_SECRET is not set the interceptor is a no-op (backward compatible)."""
+
+    def intercept_service(self, continuation, handler_call_details):
+        if not _GRPC_SECRET:
+            return continuation(handler_call_details)
+        metadata = dict(handler_call_details.invocation_metadata)
+        if metadata.get("x-grpc-secret") != _GRPC_SECRET:
+            logger.warning("Rejected gRPC call — bad or missing secret")
+
+            def _reject(request, context):
+                context.abort(grpc.StatusCode.UNAUTHENTICATED, "Invalid gRPC secret")
+
+            return grpc.unary_unary_rpc_method_handler(_reject)
+        return continuation(handler_call_details)
+
+
+def _dispatch_to_ai(meta: dict, text: str, result: dict) -> None:
+    """POST a risk-flagged message to the AI service. Runs in _AI_DISPATCH_POOL."""
+    payload = {
+        "message":         text,
+        "filter_category": result["category"],
+        "filter_severity": result["severity"],
+        "company_id":      meta.get("company_id"),
+        "user_id":         str(meta.get("user_id", "")),
+        "source":          meta.get("source", ""),
+        "sent_at":         meta.get("sent_at", ""),
+        "conversation_id": meta.get("conversation_id", ""),
+        "content_raw":     meta.get("content_raw", {"text": text}),
+    }
+    try:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            AI_SERVICE_URL,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            logger.info("Dispatched to AI service — status=%s user_id=%s", resp.status, meta.get("user_id"))
+    except Exception as e:
+        logger.error("Failed to dispatch to AI service for user_id=%s: %s", meta.get("user_id"), e)
+
 
 class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
     """gRPC Servicer for the Filter Service."""
 
     def __init__(self):
         """Initialise tokenizer and ONNX model."""
-        print("[SERVER] Initialising FilterServiceServicer...")
-
         self.model_name = os.environ.get("MODEL_NAME", config.MODEL_NAME)
         # Keep compatibility with both lowercase and current uppercase envs
         self.max_length = int(
@@ -61,23 +117,22 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
         )
         self.overlap = int(os.environ.get("OVERLAP", os.environ.get("overlap", 32)))
         self.threshold = float(os.environ.get("THRESHOLD", os.environ.get("threshold", 0.5)))
+        self.soft_conf_threshold = float(os.environ.get("SOFT_CONF_THRESHOLD", 0.8))
+        self.risk_escalation_floor = float(os.environ.get("RISK_ESCALATION_FLOOR", 0.2))
         self.inference_backend = os.environ.get("INFERENCE_BACKEND", "pytorch").strip().lower()
         self.onnx_variant = os.environ.get("ONNX_VARIANT", "fp32")
 
-        print("[SERVER] Configuration loaded:")
-        print(f"[SERVER]   Model: {self.model_name}")
-        print(f"[SERVER]   Max length: {self.max_length}")
-        print(f"[SERVER]   Overlap: {self.overlap}")
-        print(f"[SERVER]   Threshold: {self.threshold}")
-        print(f"[SERVER]   Inference backend: {self.inference_backend}")
-        print(f"[SERVER]   ONNX variant: {self.onnx_variant}")
+        logger.info(
+            "Config — model=%s backend=%s max_length=%d overlap=%d threshold=%.2f",
+            self.model_name, self.inference_backend, self.max_length, self.overlap, self.threshold,
+        )
 
         if self.inference_backend == "pytorch":
-            print("[SERVER] Loading PyTorch model and tokenizer...")
+            logger.info("Loading PyTorch model and tokenizer...")
             self.onnx_session = load_production_model()
             self.tokenizer = AutoTokenizer.from_pretrained(config.MODEL_NAME)
         else:
-            print("[SERVER] Loading ONNX model and tokenizer...")
+            logger.info("Loading ONNX model (%s)...", self.onnx_variant)
             self.onnx_session, self.tokenizer = load_onnx_model_and_tokenizer(
                 onnx_variant=self.onnx_variant,
             )
@@ -103,10 +158,8 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
             self.cls_token_id = int(self.tokenizer.cls_token_id)
             self.sep_token_id = int(self.tokenizer.sep_token_id)
             self.pad_token_id = int(self.tokenizer.pad_token_id)
-        print(f"[SERVER] Special tokens - CLS: {self.cls_token_id}, "
-              f"SEP: {self.sep_token_id}, PAD: {self.pad_token_id}")
 
-        print("[SERVER] ✓ FilterServiceServicer initialised successfully")
+        logger.info("Ready — CLS=%d SEP=%d PAD=%d", self.cls_token_id, self.sep_token_id, self.pad_token_id)
 
     @staticmethod
     def _parse_enveloped_message(raw_message: str) -> tuple[str, str | None]:
@@ -122,26 +175,14 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
             pass
         return raw_message, None
 
-    @staticmethod
-    def _normalise_timestamp(sent_at: str | None) -> str:
-        """Convert upstream sent_at to [YYYY-MM-DD HH:MM] or fallback to now."""
-        if sent_at:
-            try:
-                dt = datetime.fromisoformat(sent_at.replace("Z", "+00:00"))
-                return dt.strftime("%Y-%m-%d %H:%M")
-            except ValueError:
-                pass
-        return datetime.now().strftime("%Y-%m-%d %H:%M")
-
     def _build_contextual_message(self, raw_message: str) -> str:
-        """Build classification text with timestamp context and parsed payload text."""
-        text, sent_at = self._parse_enveloped_message(raw_message)
-        ts = self._normalise_timestamp(sent_at)
-        return f"[{ts}] {text}"
+        """Build classification text from parsed payload content only."""
+        text, _ = self._parse_enveloped_message(raw_message)
+        return text
 
     def _classify_single(self, message: str) -> dict:
         """Core classification logic for a single message. Returns a result dict."""
-        # Preserve empty-input behavior contract before adding contextual timestamp.
+        # Preserve empty-input behavior contract before payload text extraction.
         if not (message or "").strip():
             return {
                 "category": "neutral",
@@ -198,23 +239,47 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
 
     def ClassifyMessage(self, request, context):
         """Classify a single message using sliding window approach."""
-        print("[REQUEST] Received classification request")
+        logger.debug("ClassifyMessage: %d chars", len(request.message))
         try:
             message = request.message
-            print(f"[REQUEST] Message length: {len(message)} chars")
+
+            # Parse envelope for AI dispatch context.
+            # _classify_single receives the original message so payload text extraction
+            # remains consistent with webhook envelopes.
+            try:
+                envelope = json.loads(message)
+                text = envelope.get("text", message) if isinstance(envelope, dict) else message
+                meta = envelope.get("meta", {}) if isinstance(envelope, dict) else {}
+            except (json.JSONDecodeError, AttributeError):
+                text = message
+                meta = {}
 
             final_result = self._classify_single(message)
 
-            print(f"[RESPONSE] Classification complete: category={final_result['category']}({final_result['category_confidence']:.3f}), "
-                  f"severity={final_result['severity']}({final_result['severity_confidence']:.3f}), is_risk={final_result['is_risk']}")
+            logger.info(
+                "Classified: category=%s(%.2f) severity=%s(%.2f) is_risk=%s",
+                final_result["category"], final_result["category_confidence"],
+                final_result["severity"], final_result["severity_confidence"],
+                final_result["is_risk"],
+            )
+
+            cat = final_result["category"]
+            conf = final_result["category_confidence"]
+            soft_hit = cat in {"neutral", "humor_sarcasm"} and conf < self.soft_conf_threshold
+            risk_hit = cat in config.RISK_CATEGORIES and conf >= self.risk_escalation_floor
+            should_dispatch = final_result["is_risk"] or soft_hit or risk_hit
+
+            if should_dispatch and meta:
+                logger.info(
+                    "Dispatching to AI — reason: is_risk=%s soft_hit=%s risk_hit=%s user_id=%s",
+                    final_result["is_risk"], soft_hit, risk_hit, meta.get("user_id"),
+                )
+                _AI_DISPATCH_POOL.submit(_dispatch_to_ai, meta, text, final_result)
 
             return self._result_to_response(final_result)
 
         except Exception as e:  # pylint: disable=broad-exception-caught
-            print(f"[ERROR] Failed to process message: {str(e)}")
-
-            import traceback # pylint: disable=import-outside-toplevel
-            traceback.print_exc()
+            logger.exception("Failed to process message: %s", e)
 
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details(f"Error processing message: {str(e)}")
@@ -233,7 +298,7 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
         so that one bad message does not abort the entire batch.
         """
         messages = list(request.messages)
-        print(f"[BATCH] Received batch classification request: {len(messages)} messages")
+        logger.info("ClassifyMessages: %d messages", len(messages))
 
         if not messages:
             return filter_pb2.BatchClassifyResponse(results=[])
@@ -241,39 +306,28 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
         results = []
         for i, message in enumerate(messages):
             try:
-                print(f"[BATCH] Processing message {i+1}/{len(messages)} ({len(message)} chars)")
                 result = self._classify_single(message)
                 results.append(self._result_to_response(result))
             except Exception as e:  # pylint: disable=broad-exception-caught
-                print(f"[BATCH] Message {i+1} failed, returning safe default: {e}")
+                logger.warning("Batch message %d/%d failed, using safe default: %s", i + 1, len(messages), e)
                 results.append(self._result_to_response(self._SAFE_DEFAULT))
 
-        print(f"[BATCH] Batch complete: {len(results)} messages classified")
+        logger.info("Batch complete: %d/%d classified", len(results), len(messages))
         return filter_pb2.BatchClassifyResponse(results=results)
 
 
 def serve():
     """Start the gRPC server."""
-    print("[SERVER] Starting gRPC server...")
-    print("[SERVER] Creating thread pool executor with 10 workers...")
-
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-
-    print("[SERVER] Initialising FilterServiceServicer...")
-    filter_pb2_grpc.add_FilterServiceServicer_to_server(
-        FilterServiceServicer(), server
+    server = grpc.server(
+        futures.ThreadPoolExecutor(max_workers=10),
+        interceptors=[_SecretInterceptor()],
     )
 
-    print("[SERVER] Binding to port 50051...")
-    server.add_insecure_port('[::]:50051')
-
-    print("[SERVER] Starting server...")
+    filter_pb2_grpc.add_FilterServiceServicer_to_server(FilterServiceServicer(), server)
+    server.add_insecure_port("[::]:50051")
     server.start()
 
-    print("="*60)
-    print("[SERVER] ✓ Filter gRPC server is ready and listening on port 50051")
-    print("="*60)
-
+    logger.info("Filter gRPC server listening on port 50051")
     server.wait_for_termination()
 
 

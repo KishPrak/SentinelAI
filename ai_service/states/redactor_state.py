@@ -1,12 +1,10 @@
 """Redactor state node for the mental health assessment workflow."""
 
-import os
-import json
 import logging
 from langchain_core.messages import SystemMessage, HumanMessage
-from langchain_openai import ChatOpenAI
 from schema.agent_state import AgentState
 from utils.json_util import safe_json_loads
+from llm import get_llm
 
 logger = logging.getLogger(__name__)
 
@@ -15,12 +13,7 @@ async def redactor(state: AgentState) -> AgentState:
     """Redact company-sensitive information while preserving employee mental health indicators."""
     from agent import prompt_service
     
-    llm = ChatOpenAI(
-        model=os.getenv("MODEL", "gpt-5-nano"),
-        api_key=os.getenv("OPENAI_API_KEY"),
-        use_responses_api=False,
-        temperature=1
-    )
+    llm = get_llm()
     
     logger.info("[NODE: redactor] Starting redaction")
     logger.debug(f"[NODE: redactor] Input state keys: {list(state.keys())}")
@@ -43,11 +36,16 @@ Respond with ONLY a JSON object:
     ]
     
     logger.info("[NODE: redactor] Calling LLM for redaction")
-    response = await llm.ainvoke(messages)
-    logger.info(f"[NODE: redactor] LLM response (first 100 chars): {str(response.content)[:100]}")
-    result = safe_json_loads(response.content)
-    logger.info(f"[NODE: redactor] Redaction complete")
-    
-    state['raw_message'] = result['redacted_message']
+    try:
+        response = await llm.ainvoke(messages)
+        content = response.content if response.content is not None else ""
+        if isinstance(content, list):
+            content = next((b["text"] for b in content if isinstance(b, dict) and "text" in b), "")
+        logger.info(f"[NODE: redactor] LLM response (first 100 chars): {content[:100]}")
+        result = safe_json_loads(content)
+        state['raw_message'] = result.get('redacted_message') or state['raw_message']
+        logger.info(f"[NODE: redactor] Redaction complete")
+    except Exception as e:
+        logger.warning(f"[NODE: redactor] Redaction failed, using original message: {e}")
     logger.info("[NODE: redactor] → Transition to assess_risk")
     return state

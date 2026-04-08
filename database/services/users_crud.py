@@ -7,9 +7,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func
+import os
 import uuid
 
-engine = create_engine("postgresql+psycopg://postgres:postgres@pgvector:5432/sentinelai", echo=True)
+engine = create_engine(os.environ["DATABASE_URL_SYNC"], echo=True)
 Session = sessionmaker(bind=engine)
 
 VALID_ROLES = {"admin", "viewer", "biller"}
@@ -76,7 +77,8 @@ def create_user(company_id: int, *, role: str, status: str = "active", display_n
 
         session.add(user)
         session.flush()
-        session.commit()
+        if own_session:
+            session.commit()
         session.refresh(user)
         return user
 

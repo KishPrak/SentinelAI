@@ -21,6 +21,12 @@ from transformers import get_linear_schedule_with_warmup
 
 import wandb
 
+try:
+    import peft.tuners.tuners_utils
+    peft.tuners.tuners_utils._torch_supports_distributed = False
+except ImportError:
+    pass
+
 # Add parent directory to path
 sys.path.append(str(Path(__file__).parent.parent))
 
