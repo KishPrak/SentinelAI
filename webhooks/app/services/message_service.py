@@ -13,6 +13,9 @@ import json
 import base64
 import logging
 import re
+import uuid
+import time
+from threading import Lock
 from typing import Optional, Tuple
 from datetime import datetime, timezone
 
@@ -30,6 +33,24 @@ logger = logging.getLogger(__name__)
 GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
 ]
+
+_GMAIL_DISPATCH_TTL_SECONDS = 900
+_GMAIL_DISPATCH_CACHE: dict[str, float] = {}
+_GMAIL_DISPATCH_LOCK = Lock()
+
+
+def _gmail_message_seen_recently(message_id: str) -> bool:
+    """Return True if this Gmail message_id was already dispatched recently."""
+    now = time.time()
+    with _GMAIL_DISPATCH_LOCK:
+        expired = [k for k, ts in _GMAIL_DISPATCH_CACHE.items() if now - ts > _GMAIL_DISPATCH_TTL_SECONDS]
+        for k in expired:
+            _GMAIL_DISPATCH_CACHE.pop(k, None)
+
+        seen = message_id in _GMAIL_DISPATCH_CACHE
+        if not seen:
+            _GMAIL_DISPATCH_CACHE[message_id] = now
+        return seen
 
 
 # ── Slack ─────────────────────────────────────────────────────────
@@ -74,14 +95,61 @@ def process_slack_message(payload: dict, timestamp: str) -> bool:
     existing_account = db.get_slack_account(team_id, slack_uid)
     if existing_account:
         user_id = existing_account.user_id
+
+        # ── Eventually-consistent merge: backfill email and check for duplicate user ──
         if email and not existing_account.email:
             db.update_slack_account_email(team_id, slack_uid, email)
             logger.info(f"Backfilled email for {slack_uid}: {email}")
+
+            # If a Gmail mailbox with this email already exists for a DIFFERENT user
+            # in the same company, the two records represent the same person → merge.
+            mailbox = db.get_mailbox_by_email_global(email)
+            if (
+                mailbox
+                and str(mailbox.user_id) != str(user_id)
+                and mailbox.company_id == company_id
+            ):
+                keep_uid = str(mailbox.user_id)
+                drop_uid = str(user_id)
+                logger.info(
+                    f"[merge] Email backfill revealed duplicate users: "
+                    f"keeping Gmail user {keep_uid}, merging Slack user {drop_uid}"
+                )
+                try:
+                    db.merge_users(company_id, keep_uid=keep_uid, drop_uid=drop_uid)
+                    user_id = uuid.UUID(keep_uid)
+                except Exception as exc:
+                    logger.error(f"[merge] merge_users failed (non-fatal): {exc}")
     else:
-        user    = db.create_viewer_seat(company_id, display_name=display_name)
-        user_id = user.user_id
-        db.create_slack_account(company_id, team_id, slack_uid, user_id, email=email)
-        logger.info(f"New viewer seat + slack_account created for {slack_uid} team={team_id} email={email}")
+        # New Slack user — create a temporary seat, then create the account.
+        # create_slack_account internally calls find_user_id_by_email and may
+        # override the user_id we pass with an existing Gmail user's id.
+        # If that happens the seat we just created becomes an orphan → delete it.
+        temp_seat = db.create_viewer_seat(company_id, display_name=display_name)
+        temp_uid  = temp_seat.user_id
+        acct      = db.create_slack_account(company_id, team_id, slack_uid, temp_uid, email=email)
+        # Some test stubs (and older implementations) return None here.
+        # Fall back to the temporary seat to keep processing resilient.
+        if acct and getattr(acct, "user_id", None):
+            user_id = uuid.UUID(str(acct.user_id))
+        else:
+            user_id = temp_uid
+
+        if user_id != temp_uid and str(user_id) != str(temp_uid):
+            # Linking resolved to an existing user — orphan the temp seat.
+            logger.info(
+                f"[merge] Slack account linked to existing user {user_id}; "
+                f"deleting orphaned viewer seat {temp_uid}"
+            )
+            try:
+                db.delete_user(company_id, temp_uid)
+            except Exception as exc:
+                logger.warning(f"[merge] Could not delete orphaned seat {temp_uid}: {exc}")
+        else:
+            logger.info(
+                f"New viewer seat + slack_account created for {slack_uid} "
+                f"team={team_id} email={email}"
+            )
 
     try:
         sent_at = datetime.fromtimestamp(float(message_ts), tz=timezone.utc).isoformat()
@@ -93,6 +161,7 @@ def process_slack_message(payload: dict, timestamp: str) -> bool:
             "user_id":         str(user_id),
             "company_id":      company_id,
             "source":          "slack",
+            "source_message_id": f"{team_id}:{channel_id}:{message_ts}",
             "sent_at":         sent_at,
             "conversation_id": channel_id,
             "team_id":         team_id,
@@ -142,7 +211,22 @@ def process_gmail_event(payload: dict) -> bool:
     db.set_google_mailbox_history_id(account.google_mailbox_id, latest_history_id)
 
     dispatched = 0
+    seen_in_notification: set[str] = set()
     for message in messages:
+        gmail_message_id = str(message.get("id", "")).strip()
+        if not gmail_message_id:
+            logger.warning("Gmail message missing id; skipping dispatch")
+            continue
+
+        if gmail_message_id in seen_in_notification:
+            logger.info("Gmail message duplicated in same notification; skipping id=%s", gmail_message_id)
+            continue
+        seen_in_notification.add(gmail_message_id)
+
+        if _gmail_message_seen_recently(gmail_message_id):
+            logger.info("Gmail message already dispatched recently; skipping id=%s", gmail_message_id)
+            continue
+
         body, _ = _extract_best_body(message)
         if not body:
             continue
@@ -163,9 +247,13 @@ def process_gmail_event(payload: dict) -> bool:
                 "user_id":         str(account.user_id),
                 "company_id":      account.company_id,
                 "source":          "gmail",
+                "source_message_id": gmail_message_id,
                 "sent_at":         sent_at,
                 "conversation_id": "gmail",
                 "email":           user_email,
+                "subject":         headers.get("Subject", ""),
+                "from":            headers.get("From", ""),
+                "to":              headers.get("To", ""),
                 "content_raw": {
                     "text":    body,
                     "subject": headers.get("Subject", ""),

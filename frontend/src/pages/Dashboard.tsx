@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-//import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useOnboarding } from "../state/onboarding";
 import { countConnected } from "../state/integrationRules";
 import { computeRange } from "../state/timeRange";
@@ -14,18 +14,18 @@ import CustomDateRange from "../components/dashboard/CustomDateRange";
 import MetricCarousel from "../components/dashboard/MetricCarousel";
 import StatusBanner from "../components/dashboard/StatusBanner";
 import ChartPanel from "../components/dashboard/ChartPanel";
-import EmptyMetricsState from "../components/dashboard/EmptyMetricsState";
 import { useIncidents } from "../hooks/useIncidents";
 import IncidentStatsPanel from "../components/dashboard/IncidentStatsPanel";
 import RecentIncidentsFeed from "../components/dashboard/RecentIncidentsFeed";
 import IncidentModal from "../components/dashboard/IncidentModal";
+import type { Incident } from "../api";
+import { dashboardDebug, summarizeSeries } from "../utils/dashboardDebug";
 
 
-const BRAND_ORANGE = "var(--color-top)"; 
 
 export default function Dashboard() {
   const { signup, plan, integrations } = useOnboarding();
- // const navigate = useNavigate();
+  const navigate = useNavigate();
 
   const [preset, setPreset] = useState<RangePreset>("week");
   const [customStart, setCustomStart] = useState("2026-01-01");
@@ -34,7 +34,7 @@ export default function Dashboard() {
   const [viewMode, setViewMode] = useState<"focused" | "grid">("focused");
   const [activeCatalogIndex, setActiveCatalogIndex] = useState(0);
 
-  const [selectedIncident, setSelectedIncident] = useState<any | null>(null);
+  const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
 
   const range = useMemo(() => {
     if (preset === "custom") return computeRange("custom", { start: customStart, end: customEnd });
@@ -51,10 +51,36 @@ export default function Dashboard() {
 
   const {
     status: incidentsStatus,
-    error: incidentsError,
     incidents,
     stats: incidentStats,
   } = useIncidents();
+
+  useEffect(() => {
+    dashboardDebug("Dashboard", "render-state", {
+      range,
+      metricStatus: status,
+      metricError: error,
+      metricSeriesSummary: summarizeSeries(metricSeries, 10),
+      incidentsStatus,
+      incidentsCount: incidents.length,
+      incidentStats,
+      selectedIncidentId: selectedIncident?.incident_id ?? null,
+    });
+  }, [
+    range,
+    status,
+    error,
+    metricSeries,
+    incidentsStatus,
+    incidents,
+    incidentStats,
+    selectedIncident,
+  ]);
+
+  // Redirect to error page on any data failure
+  useEffect(() => {
+    if (incidentsStatus === "error") navigate("/error", { replace: true });
+  }, [incidentsStatus, navigate]);
 
   return (
     <div style={{
@@ -113,15 +139,8 @@ export default function Dashboard() {
 
         <StatusBanner status={status} error={error} isMock={isMock} />
 
-        {incidentsStatus === "error" && incidentsError && (
-          <div style={{ marginBottom: 18, opacity: 0.9, color: BRAND_ORANGE, fontWeight: 800 }}>
-            {incidentsError}
-          </div>
-        )}
 
-        {!metricSeries.some(s => s.points.length > 0) ? (
-          <EmptyMetricsState />
-        ) : viewMode === "focused" ?(
+        {viewMode === "focused" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: "30px" }}>
             <ChartPanel
               series={metricSeries}
@@ -183,7 +202,15 @@ export default function Dashboard() {
           {/* Updated to handle click */}
           <RecentIncidentsFeed 
             incidents={incidents} 
-            onIncidentClick={(incident) => setSelectedIncident(incident)} 
+            onIncidentClick={(incident) => {
+              dashboardDebug("Dashboard", "incident-selected", {
+                incident_id: incident.incident_id,
+                message_id: incident.message_id,
+                class_reason: incident.class_reason,
+                created_at: incident.created_at,
+              });
+              setSelectedIncident(incident);
+            }} 
           />
         </div>
         
@@ -194,7 +221,6 @@ export default function Dashboard() {
         incident={selectedIncident}
         isOpen={!!selectedIncident}
         onClose={() => setSelectedIncident(null)}
-        advice="Sentinel AI analysis suggests this pattern of communication may involve sensitive credentials or internal keys. We recommend a proactive review of the user's recent file sharing activity and ensuring all shared links are appropriately restricted to internal domains."
       />
 
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 px-6 py-4 flex justify-around items-center" 

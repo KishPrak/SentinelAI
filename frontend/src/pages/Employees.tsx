@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useOnboarding } from "../state/onboarding";
 import { countConnected } from "../state/integrationRules";
+import { useCompany } from "../hooks/useCompany";
 import SidebarLink from "../components/SidebarLink";
 import EmployeeCard from "../components/EmployeeCard";
 import { useEmployeesData } from "../hooks/useEmployeesData";
@@ -16,9 +17,13 @@ const BRAND_ORANGE = "var(--color-top)";
 const BRAND_DEEP = "var(--color-brand-deep)";
 
 export default function Employees() {
-  const { signup, plan, integrations, reset } = useOnboarding();
+  const { plan, integrations } = useOnboarding();
+  const { company } = useCompany();
+  const companyName = company?.company_name || "";
 
+  const PAGE_SIZE = 10;
   const [directoryView, setDirectoryView] = useState<"cards" | "table">("table");
+  const [page, setPage] = useState(1);
   const navigate = useNavigate();
 
   const connectedCount = useMemo(() => countConnected(integrations), [integrations]);
@@ -29,7 +34,6 @@ export default function Employees() {
     employees,
     stats,
     status,
-    error,
     searchTerm,
     setSearchTerm,
     riskFilter,
@@ -39,6 +43,34 @@ export default function Employees() {
     sortBy,
     setSortBy,
   } = useEmployeesData();
+
+  const handleSearchTermChange = (value: string) => {
+    setPage(1);
+    setSearchTerm(value);
+  };
+
+  const handleRiskFilterChange = (value: typeof riskFilter) => {
+    setPage(1);
+    setRiskFilter(value);
+  };
+
+  const handleSourceFilterChange = (value: typeof sourceFilter) => {
+    setPage(1);
+    setSourceFilter(value);
+  };
+
+  const handleSortByChange = (value: typeof sortBy) => {
+    setPage(1);
+    setSortBy(value);
+  };
+
+  // Redirect on data load failure
+  useEffect(() => {
+    if (status === "error") navigate("/error", { replace: true });
+  }, [status, navigate]);
+
+  const totalPages = Math.max(1, Math.ceil(employees.length / PAGE_SIZE));
+  const pagedEmployees = employees.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
     <div style={{
@@ -69,12 +101,6 @@ export default function Employees() {
           <SidebarLink to="/settings" label="Account Settings" />
         </nav>
 
-        <button onClick={() => { reset(); navigate("/login"); }} style={{
-          background: "transparent", border: "1px solid rgba(255,255,255,0.1)",
-          color: "rgba(255,255,255,0.4)", padding: "10px", borderRadius: "8px", cursor: "pointer", fontSize: "11px", fontWeight: "bold"
-        }}>
-          RESET SYSTEM
-        </button>
       </aside>
 
       {/* MAIN SECTION */}
@@ -83,7 +109,7 @@ export default function Employees() {
         <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-8 mb-12">
           <div>
             <h1 style={{ fontSize: "38px", fontWeight: "900", margin: 0, letterSpacing: "-1px" }}>
-              Welcome, <span style={{ color: BRAND_ORANGE, textShadow: `0 0 20px rgba(227, 141, 38, 0.3)` }}>{signup?.companyName}</span>
+              Welcome, <span style={{ color: BRAND_ORANGE, textShadow: `0 0 20px rgba(227, 141, 38, 0.3)` }}>{companyName}</span>
             </h1>
             <p style={{ opacity: 0.5, marginTop: "10px", fontWeight: "700", textTransform: "uppercase", fontSize: "12px", letterSpacing: "1px" }}>
               {plan} MEMBER • {connectedCount} ACTIVE SOURCES
@@ -125,12 +151,6 @@ export default function Employees() {
             Loading employees...
           </div>
         )}
-        
-        {status === "error" && error && (
-          <div style={{ marginBottom: 20, color: BRAND_ORANGE, fontWeight: 800 }}>
-            {error}
-          </div>
-        )}
 
         <section className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-10">
           <div className="flex gap-[15px] bg-black/50 px-5 py-2.5 rounded-full border border-white/10 w-full max-w-[400px]">
@@ -138,7 +158,7 @@ export default function Employees() {
              <input 
               type="text"
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => handleSearchTermChange(e.target.value)}
               placeholder="Filter by name or role..."
               style={{
                 background: "transparent",
@@ -195,19 +215,22 @@ export default function Employees() {
 
         <EmployeesFilters
           riskFilter={riskFilter}
-          setRiskFilter={setRiskFilter}
+          setRiskFilter={handleRiskFilterChange}
           sourceFilter={sourceFilter}
-          setSourceFilter={setSourceFilter}
+          setSourceFilter={handleSourceFilterChange}
           sortBy={sortBy}
-          setSortBy={setSortBy}
+          setSortBy={handleSortByChange}
         />
 
-        <TopRiskEmployees employees={employees} />
+        <TopRiskEmployees
+          employees={employees}
+          onSelect={(id) => navigate(`/employees/${id}`)}
+        />
 
         {/* EMPLOYEE DATA GRID */}
         {directoryView === "cards" ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {employees.map((emp) => (
+            {pagedEmployees.map((emp) => (
               <div
                 key={emp.id}
                 onClick={() => navigate(`/employees/${emp.id}`)}
@@ -243,12 +266,43 @@ export default function Employees() {
           </div>
         ) : (
           <EmployeesTable
-            employees={employees}
+            employees={pagedEmployees}
             onSelectEmployee={(employeeId) => navigate(`/employees/${employeeId}`)}
           />
         )}
 
         {employees.length === 0 && <EmptyEmployees />}
+
+        {/* Pagination controls */}
+        {employees.length > PAGE_SIZE && (
+          <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "20px", marginTop: "24px" }}>
+            <button
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page === 1}
+              style={{
+                padding: "10px 22px", borderRadius: "12px", fontWeight: 800, fontSize: "12px", cursor: page === 1 ? "default" : "pointer",
+                background: page === 1 ? "rgba(255,255,255,0.04)" : "rgba(255,255,255,0.08)",
+                border: "1px solid rgba(255,255,255,0.1)", color: page === 1 ? "rgba(255,255,255,0.3)" : "#fff",
+              }}
+            >
+              ← Prev
+            </button>
+            <span style={{ fontSize: "12px", fontWeight: 800, opacity: 0.6 }}>
+              Page {page} of {totalPages}
+            </span>
+            <button
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page === totalPages}
+              style={{
+                padding: "10px 22px", borderRadius: "12px", fontWeight: 800, fontSize: "12px", cursor: page === totalPages ? "default" : "pointer",
+                background: page === totalPages ? "rgba(255,255,255,0.04)" : "rgba(255,255,255,0.08)",
+                border: "1px solid rgba(255,255,255,0.1)", color: page === totalPages ? "rgba(255,255,255,0.3)" : "#fff",
+              }}
+            >
+              Next →
+            </button>
+          </div>
+        )}
 
         <div className="h-24 lg:hidden" />
       </main>

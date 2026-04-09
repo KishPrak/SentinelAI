@@ -27,7 +27,7 @@ export default function ConnectAccounts() {
   const [searchParams, setSearchParams] = useSearchParams();
   const isDark = searchParams.get("theme") === "dark";
 
-  const { integrations, setIntegrationConnected } = useOnboarding();
+  const { integrations, setIntegrationConnected, setPaymentSuccess } = useOnboarding();
   const providers = useMemo<Provider[]>(() => ["slack", "gmail"], []);
 
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
@@ -38,6 +38,9 @@ export default function ConnectAccounts() {
   const refreshIntegrations = useCallback(async () => {
     setStatus("loading");
     setError(null);
+
+    // Reset to disconnected immediately so stale localStorage state is never shown
+    providers.forEach((p) => setIntegrationConnected(p, false));
 
     try {
       const apiIntegrations = await getIntegrations();
@@ -52,7 +55,7 @@ export default function ConnectAccounts() {
       setStatus("error");
       setError("Failed to load integrations.");
     }
-  }, [setIntegrationConnected]);
+  }, [setIntegrationConnected, providers]);
 
   useEffect(() => {
     if (isDark) {
@@ -67,6 +70,21 @@ export default function ConnectAccounts() {
   useEffect(() => {
     refreshIntegrations();
   }, [refreshIntegrations]);
+
+  useEffect(() => {
+    const stripeSessionId = searchParams.get("session_id");
+    if (!stripeSessionId) {
+      return;
+    }
+
+    setPaymentSuccess(true);
+    setError(null);
+    setNotice("Payment confirmed. You can now connect your accounts.");
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete("session_id");
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, setSearchParams, setPaymentSuccess]);
 
   useEffect(() => {
     const provider = searchParams.get("provider");
@@ -254,14 +272,6 @@ export default function ConnectAccounts() {
             </div>
 
             <div className="flex flex-col sm:flex-row items-center gap-4 shrink-0 w-full lg:w-auto">
-              <Button
-                onClick={continueToDashboard}
-                variant="secondary"
-                className="w-full sm:w-autowhitespace-nowrap px-6 py-3 text-sm font-bold opacity-70 hover:opacity-100 transition-all"
-              >
-                Skip for now
-              </Button>
-
               <Button
                 onClick={continueToDashboard}
                 disabled={!integrations.some((i) => i.connected)}
