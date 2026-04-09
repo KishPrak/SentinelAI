@@ -1,18 +1,25 @@
 import { useEffect, useState } from "react";
 import { getMe } from "../api";
+import { ApiError } from "../api/client";
 
 type Status = "idle" | "loading" | "success" | "error";
 
+function hasAccessToken(): boolean {
+  try {
+    return Boolean(localStorage.getItem("sentinel_access_token"));
+  } catch {
+    return false;
+  }
+}
+
 export function useCurrentUser() {
-  const [status, setStatus] = useState<Status>("idle");
+  const [status, setStatus] = useState<Status>(() => (hasAccessToken() ? "loading" : "error"));
   const [user, setUser] = useState<Awaited<ReturnType<typeof getMe>> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => (hasAccessToken() ? null : "No token found."));
 
   useEffect(() => {
     const token = localStorage.getItem("sentinel_access_token");
     if (!token) {
-      setStatus("error");
-      setError("No token found.");
       return;
     }
 
@@ -31,7 +38,10 @@ export function useCurrentUser() {
       } catch (err) {
         if (cancelled) return;
 
-        localStorage.removeItem("sentinel_access_token");
+        // Only clear the token on a genuine 401 — not on network errors or 5xx
+        if (err instanceof ApiError && err.status === 401) {
+          localStorage.removeItem("sentinel_access_token");
+        }
         setUser(null);
         setStatus("error");
         setError("Session expired or invalid.");

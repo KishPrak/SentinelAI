@@ -1,102 +1,81 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useOnboarding } from "../state/onboarding";
+import ErrorPage from "./ErrorPage";
 import SidebarLink from "../components/SidebarLink";
 import { useEmployeesData } from "../hooks/useEmployeesData";
+import { useEmployeeIncidents } from "../hooks/useEmployeeIncidents";
 import EmployeeProfileHeader from "../components/employees/profile/EmployeeProfileHeader";
 import EmployeeWorkloadSummary from "../components/employees/profile/EmployeeWorkloadSummary";
 import EmployeeIncidentTimeline from "../components/employees/profile/EmployeeIncidentTimeline";
+import ChartPanel from "../components/dashboard/ChartPanel";
+import RangeSelector from "../components/dashboard/RangeSelector";
+import IncidentModal from "../components/dashboard/IncidentModal";
+import { computeRange } from "../state/timeRange";
+import type { RangePreset } from "../state/timeRange";
+import type { Incident } from "../api";
+import { dashboardDebug, summarizeSeries } from "../utils/dashboardDebug";
 
 const BRAND_ORANGE = "var(--color-top)";
 
 export default function EmployeeProfile() {
   const { employeeId } = useParams();
   const navigate = useNavigate();
-  const { reset } = useOnboarding();
 
-  const { employees, status, error } = useEmployeesData();
-
+  const { employees, status } = useEmployeesData();
   const employee = useMemo(
     () => employees.find((e) => e.id === employeeId),
     [employees, employeeId]
   );
 
-  if (status === "loading") {
-    return (
-      <div
-        className="px-6 text-center" // Adds padding and centers text for mobile
-        style={{
-          minHeight: "100vh",
-          background: "linear-gradient(to bottom, #20022bfd, #1a011d)",
-          color: "white",
-          display: "grid",
-          placeItems: "center",
-          fontFamily: "'Outfit', 'Inter', sans-serif",
-        }}
-      >
-        Loading employee profile...
-      </div>
-    );
-  }
+  const [preset, setPreset] = useState<RangePreset>("month");
+  const range = useMemo(() => computeRange(preset), [preset]);
 
-  if (error) {
-    return (
-      <div
-        className="px-6 text-center" // Adds padding and centers text for mobile
-        style={{
-          minHeight: "100vh",
-          background: "linear-gradient(to bottom, #20022bfd, #1a011d)",
-          color: "white",
-          display: "grid",
-          placeItems: "center",
-          fontFamily: "'Outfit', 'Inter', sans-serif",
-        }}
-      >
-        Failed to load employee profile.
-      </div>
-    );
-  }
+  const { incidents, series: incidentSeries } = useEmployeeIncidents(employeeId ?? "", range);
+  const [activeSeriesIndex, setActiveSeriesIndex] = useState(0);
+  const [selectedIncident, setSelectedIncident] = useState<Incident | null>(null);
+
+  useEffect(() => {
+    dashboardDebug("EmployeeProfile", "render-state", {
+      employeeId,
+      status,
+      hasEmployee: Boolean(employee),
+      preset,
+      range,
+      incidentsCount: incidents.length,
+      incidentSeriesSummary: summarizeSeries(incidentSeries, 10),
+      activeSeriesIndex,
+      selectedIncidentId: selectedIncident?.incident_id ?? null,
+    });
+  }, [
+    employeeId,
+    status,
+    employee,
+    preset,
+    range,
+    incidents,
+    incidentSeries,
+    activeSeriesIndex,
+    selectedIncident,
+  ]);
+
+  // Redirect on load error
+  useEffect(() => {
+    if (status === "error") navigate("/error", { replace: true });
+  }, [status, navigate]);
+
+  if (status === "loading") return null;
+  if (status === "error") return null; // useEffect handles redirect
 
   if (!employee) {
     return (
-      <div
-        style={{
-          minHeight: "100vh",
-          background: "linear-gradient(to bottom, #20022bfd, #1a011d)",
-          color: "white",
-          display: "grid",
-          placeItems: "center",
-          fontFamily: "'Outfit', 'Inter', sans-serif",
-        }}
-      >
-        <div style={{ textAlign: "center" }}>
-          <h1>Employee not found</h1>
-          <button
-            onClick={() => navigate("/employees")}
-            style={{
-              marginTop: "20px",
-              padding: "12px 18px",
-              borderRadius: "12px",
-              border: "none",
-              background: BRAND_ORANGE,
-              color: "#1a011d",
-              fontWeight: 800,
-              cursor: "pointer",
-            }}
-          >
-            Back to Employees
-          </button>
-        </div>
-      </div>
+      <ErrorPage
+        code={404}
+        message="This employee profile does not exist or could not be found."
+      />
     );
   }
 
-  const incidents = [
-    "Burnout language spike detected in team communication.",
-    "Elevated after-hours activity observed across 3 consecutive days.",
-    "Stress-related language flagged in internal message thread.",
-    "Sharp increase in flagged message severity during current week.",
-  ];
+  const safeActiveIndex = Math.min(activeSeriesIndex, Math.max(0, incidentSeries.length - 1));
 
   return (
     <div
@@ -120,28 +99,11 @@ export default function EmployeeProfile() {
         <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "50px" }}>
           <img src="/logo-text.png" alt="SentinelAI" style={{ height: "30px", marginBottom: "40px", paddingLeft: "20px", filter: "brightness(0) invert(1)" }} />
         </div>
-
         <nav style={{ flexGrow: 1 }}>
           <SidebarLink to="/dashboard" label="Dashboard" />
           <SidebarLink to="/employees" label="Employees" />
           <SidebarLink to="/settings" label="Account Settings" />
         </nav>
-
-        <button
-          onClick={() => { reset(); navigate("/login"); }}
-          style={{
-            background: "transparent",
-            border: "1px solid rgba(255,255,255,0.1)",
-            color: "rgba(255,255,255,0.4)",
-            padding: "10px",
-            borderRadius: "8px",
-            cursor: "pointer",
-            fontSize: "11px",
-            fontWeight: "bold",
-          }}
-        >
-          RESET SYSTEM
-        </button>
       </aside>
 
       <main className="flex-grow min-w-0 p-4 md:p-10 lg:p-[60px] overflow-y-auto h-screen">
@@ -162,27 +124,55 @@ export default function EmployeeProfile() {
 
         <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-6 lg:gap-8 mb-8">
           <EmployeeProfileHeader employee={employee} />
-
           <EmployeeWorkloadSummary employee={employee} />
         </div>
 
-        <EmployeeIncidentTimeline incidents={incidents} />
+        {/* Per-category incident trend charts */}
+        <div style={{ marginBottom: "30px" }}>
+          <div style={{ marginBottom: "16px" }}>
+            <RangeSelector preset={preset} setPreset={(p) => { setPreset(p); setActiveSeriesIndex(0); }} />
+          </div>
+          <ChartPanel
+            series={incidentSeries}
+            activeIndex={safeActiveIndex}
+            setActiveIndex={setActiveSeriesIndex}
+          />
+        </div>
+
+        <EmployeeIncidentTimeline
+          incidents={incidents}
+          onIncidentClick={(inc) => {
+            dashboardDebug("EmployeeProfile", "incident-selected", {
+              incident_id: inc.incident_id,
+              message_id: inc.message_id,
+              class_reason: inc.class_reason,
+              created_at: inc.created_at,
+            });
+            setSelectedIncident(inc);
+          }}
+        />
 
         <div className="h-24 lg:hidden" />
       </main>
 
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 px-6 py-4 flex justify-around items-center" 
+      <nav
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-50 px-6 py-4 flex justify-around items-center"
         style={{
           background: "rgba(20, 1, 22, 0.9)",
           backdropFilter: "blur(20px)",
           borderTop: "1px solid rgba(255, 255, 255, 0.1)",
         }}
-        >
+      >
         <SidebarLink to="/dashboard" label="Home" end />
         <SidebarLink to="/employees" label="Employees" />
         <SidebarLink to="/settings" label="Settings" />
-      </nav>  
+      </nav>
 
+      <IncidentModal
+        incident={selectedIncident}
+        isOpen={!!selectedIncident}
+        onClose={() => setSelectedIncident(null)}
+      />
     </div>
   );
 }

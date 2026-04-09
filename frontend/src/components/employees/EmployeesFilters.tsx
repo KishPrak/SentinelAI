@@ -1,4 +1,4 @@
-import type { EmployeeSource, RiskLevel } from "../../state/employeesMock";
+import type { EmployeeSource, RiskLevel } from "../../types/employees";
 import type { EmployeeSort } from "../../hooks/useEmployeesData";
 
 type Props = {
@@ -61,7 +61,6 @@ export default function EmployeesFilters({
         <option value="all">All sources</option>
         <option value="slack">Slack</option>
         <option value="gmail">Gmail</option>
-        <option value="outlook">Outlook</option>
       </select>
 
       {/* Sort */}

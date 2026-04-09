@@ -1,25 +1,21 @@
 """gRPC server implementation for SentinelAI Filter Service.
 
-Currently uses PyTorch as the primary inference backend for stability 
+Currently uses PyTorch as the primary inference backend for stability
 and consistent classification logic.
 """
 
 # pylint: disable=wrong-import-position,import-error,no-name-in-module
 
-# NOTE: Only respect disabled linting if you are adhering to best practices
-#       in retrospect. The import structure is designed to allow the server
-#       to run without issues regardless of execution context.
-
-# WARNING: Only ignore import errors if you have verified that the imports
-#          work correctly in all execution contexts.
-
 import logging
 import os
 import json
 import sys
+import time
+import hashlib
 import urllib.request
 from concurrent import futures
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from pathlib import Path
 
 logging.basicConfig(
@@ -35,6 +31,7 @@ sys.path.insert(0, str(filter_dir))
 
 import grpc
 from dotenv import load_dotenv
+from prometheus_client import Counter, Histogram, start_http_server as prometheus_start_http_server
 from transformers import AutoTokenizer
 
 from filter.v1 import filter_pb2  # type: ignore[reportMissingImports]
@@ -54,10 +51,72 @@ from services.classification_utils import (
 
 load_dotenv()
 
+# --- prometheus metrics ---
+# Exposed via a lightweight HTTP server on port 9091 (scraped by prometheus).
+# gRPC has no HTTP layer, so start_http_server runs in a background daemon thread.
+
+grpc_requests_total = Counter(
+    "grpc_requests_total",
+    "Total gRPC calls handled by the filter service",
+    ["method", "outcome"],  # outcome: success | error
+)
+
+grpc_request_duration_seconds = Histogram(
+    "grpc_request_duration_seconds",
+    "gRPC call duration in seconds",
+    ["method"],
+    buckets=[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0],
+)
+
+grpc_batch_size = Histogram(
+    "grpc_batch_size",
+    "Number of messages per ClassifyMessages batch call",
+    buckets=[1, 2, 5, 10, 25, 50, 100],
+)
+
 AI_SERVICE_URL = os.getenv("AI_SERVICE_URL", "http://ai_service:8001/analyze")
 _AI_DISPATCH_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ai-dispatch")
+_DISPATCH_DEDUP_TTL_SECONDS = int(os.getenv("AI_DISPATCH_DEDUP_TTL_SECONDS", "180"))
+_DISPATCH_DEDUP: dict[str, float] = {}
+_DISPATCH_DEDUP_LOCK = Lock()
 
 _GRPC_SECRET = os.getenv("GRPC_SECRET", "")
+
+
+def _build_dispatch_key(meta: dict, text: str) -> str:
+    """Build a stable dedupe key for AI dispatch attempts."""
+    user_id = str(meta.get("user_id", ""))
+    company_id = str(meta.get("company_id", ""))
+    source = str(meta.get("source", ""))
+    source_message_id = str(meta.get("source_message_id", ""))
+    sent_at = str(meta.get("sent_at", ""))
+    conversation_id = str(meta.get("conversation_id", ""))
+    payload = "|".join([
+        user_id,
+        company_id,
+        source,
+        source_message_id,
+        sent_at,
+        conversation_id,
+        text.strip(),
+    ])
+    return hashlib.sha1(payload.encode("utf-8", errors="ignore")).hexdigest()
+
+
+def _reserve_dispatch_slot(key: str) -> bool:
+    """Reserve key if not recently seen. Returns False for duplicate within TTL."""
+    now = time.time()
+    with _DISPATCH_DEDUP_LOCK:
+        expired = [k for k, ts in _DISPATCH_DEDUP.items() if now - ts > _DISPATCH_DEDUP_TTL_SECONDS]
+        for k in expired:
+            _DISPATCH_DEDUP.pop(k, None)
+
+        last_seen = _DISPATCH_DEDUP.get(key)
+        if last_seen is not None and now - last_seen <= _DISPATCH_DEDUP_TTL_SECONDS:
+            return False
+
+        _DISPATCH_DEDUP[key] = now
+        return True
 
 
 class _SecretInterceptor(grpc.ServerInterceptor):
@@ -109,7 +168,7 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
     """gRPC Servicer for the Filter Service."""
 
     def __init__(self):
-        """Initialise tokenizer and ONNX model."""
+        """Initialise tokenizer and inference model (PyTorch or ONNX)."""
         self.model_name = os.environ.get("MODEL_NAME", config.MODEL_NAME)
         # Keep compatibility with both lowercase and current uppercase envs
         self.max_length = int(
@@ -129,15 +188,15 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
 
         if self.inference_backend == "pytorch":
             logger.info("Loading PyTorch model and tokenizer...")
-            self.onnx_session = load_production_model()
+            self.inference_session = load_production_model()
             self.tokenizer = AutoTokenizer.from_pretrained(config.MODEL_NAME)
         else:
             logger.info("Loading ONNX model (%s)...", self.onnx_variant)
-            self.onnx_session, self.tokenizer = load_onnx_model_and_tokenizer(
+            self.inference_session, self.tokenizer = load_onnx_model_and_tokenizer(
                 onnx_variant=self.onnx_variant,
             )
 
-        if self.onnx_session is None:
+        if self.inference_session is None:
             raise RuntimeError(
                 "Inference model failed to load. "
                 f"Backend='{self.inference_backend}'"
@@ -217,7 +276,7 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
                 self.pad_token_id, self.max_length,
             )
             category_logits, severity_logits = run_chunk_inference(
-                self.onnx_session, input_ids, attention_mask,
+                self.inference_session, input_ids, attention_mask,
             )
             result = process_chunk_predictions(
                 category_logits, severity_logits,
@@ -240,6 +299,7 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
     def ClassifyMessage(self, request, context):
         """Classify a single message using sliding window approach."""
         logger.debug("ClassifyMessage: %d chars", len(request.message))
+        _start = time.perf_counter()
         try:
             message = request.message
 
@@ -270,17 +330,35 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
             should_dispatch = final_result["is_risk"] or soft_hit or risk_hit
 
             if should_dispatch and meta:
-                logger.info(
-                    "Dispatching to AI — reason: is_risk=%s soft_hit=%s risk_hit=%s user_id=%s",
-                    final_result["is_risk"], soft_hit, risk_hit, meta.get("user_id"),
-                )
-                _AI_DISPATCH_POOL.submit(_dispatch_to_ai, meta, text, final_result)
+                dispatch_key = _build_dispatch_key(meta, text)
+                if not _reserve_dispatch_slot(dispatch_key):
+                    logger.info(
+                        "Skipping duplicate AI dispatch within ttl=%ss user_id=%s source=%s source_message_id=%s sent_at=%s",
+                        _DISPATCH_DEDUP_TTL_SECONDS,
+                        meta.get("user_id"),
+                        meta.get("source"),
+                        meta.get("source_message_id"),
+                        meta.get("sent_at"),
+                    )
+                else:
+                    logger.info(
+                        "Dispatching to AI — reason: is_risk=%s soft_hit=%s risk_hit=%s user_id=%s source_message_id=%s",
+                        final_result["is_risk"],
+                        soft_hit,
+                        risk_hit,
+                        meta.get("user_id"),
+                        meta.get("source_message_id"),
+                    )
+                    _AI_DISPATCH_POOL.submit(_dispatch_to_ai, meta, text, final_result)
 
+            grpc_requests_total.labels(method="ClassifyMessage", outcome="success").inc()
+            grpc_request_duration_seconds.labels(method="ClassifyMessage").observe(time.perf_counter() - _start)
             return self._result_to_response(final_result)
 
         except Exception as e:  # pylint: disable=broad-exception-caught
             logger.exception("Failed to process message: %s", e)
-
+            grpc_requests_total.labels(method="ClassifyMessage", outcome="error").inc()
+            grpc_request_duration_seconds.labels(method="ClassifyMessage").observe(time.perf_counter() - _start)
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details(f"Error processing message: {str(e)}")
             return filter_pb2.ClassifyResponse()
@@ -299,10 +377,12 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
         """
         messages = list(request.messages)
         logger.info("ClassifyMessages: %d messages", len(messages))
+        grpc_batch_size.observe(len(messages))
 
         if not messages:
             return filter_pb2.BatchClassifyResponse(results=[])
 
+        _start = time.perf_counter()
         results = []
         for i, message in enumerate(messages):
             try:
@@ -312,12 +392,22 @@ class FilterServiceServicer(filter_pb2_grpc.FilterServiceServicer):
                 logger.warning("Batch message %d/%d failed, using safe default: %s", i + 1, len(messages), e)
                 results.append(self._result_to_response(self._SAFE_DEFAULT))
 
+        grpc_requests_total.labels(method="ClassifyMessages", outcome="success").inc()
+        grpc_request_duration_seconds.labels(method="ClassifyMessages").observe(time.perf_counter() - _start)
         logger.info("Batch complete: %d/%d classified", len(results), len(messages))
         return filter_pb2.BatchClassifyResponse(results=results)
 
 
+_METRICS_PORT = int(os.getenv("PROMETHEUS_PORT", "9091"))
+
+
 def serve():
-    """Start the gRPC server."""
+    """Start the gRPC server and a sidecar HTTP server for Prometheus metrics."""
+    # Start prometheus HTTP metrics endpoint in a background daemon thread.
+    # Prometheus scrapes this at filter:9091/metrics.
+    prometheus_start_http_server(_METRICS_PORT)
+    logger.info("Prometheus metrics server listening on port %d", _METRICS_PORT)
+
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=10),
         interceptors=[_SecretInterceptor()],

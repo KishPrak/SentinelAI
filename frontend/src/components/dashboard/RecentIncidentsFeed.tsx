@@ -1,4 +1,6 @@
 import type { Incident } from "../../api";
+import { useEffect } from "react";
+import { dashboardDebug } from "../../utils/dashboardDebug";
 
 type Props = {
   incidents: Incident[];
@@ -6,6 +8,19 @@ type Props = {
 };
 
 export default function RecentIncidentsFeed({ incidents, onIncidentClick }: Props) {
+  useEffect(() => {
+    dashboardDebug("RecentIncidentsFeed", "render", {
+      incidentsCount: incidents.length,
+      firstFive: incidents.slice(0, 5).map((incident) => ({
+        incident_id: incident.incident_id,
+        reason: incident.class_reason,
+        created_at: incident.created_at,
+        channel_id: incident.channel_id,
+        slack_user_id: incident.slack_user_id,
+      })),
+    });
+  }, [incidents]);
+
   return (
     <div
       style={{
@@ -20,10 +35,23 @@ export default function RecentIncidentsFeed({ incidents, onIncidentClick }: Prop
       </h3>
 
       <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+        {incidents.length === 0 && (
+          <div style={{ padding: "32px", textAlign: "center", opacity: 0.4, fontWeight: 700, fontSize: "14px" }}>
+            No incidents detected
+          </div>
+        )}
         {incidents.map((incident) => (
           <div
             key={incident.incident_id}
-            onClick={() => onIncidentClick(incident)} // Handle Click for IncidentModal
+            onClick={() => {
+              dashboardDebug("RecentIncidentsFeed", "incident-click", {
+                incident_id: incident.incident_id,
+                message_id: incident.message_id,
+                reason: incident.class_reason,
+                created_at: incident.created_at,
+              });
+              onIncidentClick(incident);
+            }} // Handle Click for IncidentModal
             style={{
               padding: "16px",
               borderRadius: "18px",
@@ -44,7 +72,7 @@ export default function RecentIncidentsFeed({ incidents, onIncidentClick }: Prop
               }}
             >
               <span style={{ fontSize: "12px", opacity: 0.5 }}>
-                #{incident.incident_id}
+                {incident.created_at ? incident.created_at.slice(0, 10) : ""}
               </span>
               <span
                 style={{
