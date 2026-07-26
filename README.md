@@ -8,17 +8,17 @@ SentinelAI is a multi-service platform for workplace wellbeing monitoring, autom
 
 ## Team Members
 
-| Name | Student ID |
-|---|---|
-| Kishan Prakash | k23153494 |
-| Mariam Hafiz | k23115695 |
-| Dmytro Syzonenko | k24000626 |
-| Derja Sulevani | k24022340 |
-| Davyd Shtepa | k23109664 |
-| Lupupa Chansa | k23006355 |
-| Oguzhan Cagirir | k23175144 |
-| Daria Pampukha | k24057303 |
-| Vishal Thakwani | k24059655 |
+| Name |
+|---|
+| Kishan Prakash |
+| Mariam Hafiz |  
+| Dmytro Syzonenko |
+| Derja Sulevani |
+| Davyd Shtepa |
+| Lupupa Chansa |
+| Oguzhan Cagirir |
+| Daria Pampukha |
+| Vishal Thakwani | 
 
 ---
 
